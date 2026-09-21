@@ -19,6 +19,16 @@ public:
 	{
 		return CalculateLinearMomentum_S(mass, velocity);
 	}
+	UFUNCTION(BlueprintPure)
+	float CalculateKineticEnergy(float mass, float speed)
+	{
+		return CalculateKineticEnergy_S(mass, speed);
+	}
+
+	static FORCEINLINE float CalculateKineticEnergy_S(float mass, float speed)
+	{
+		return (mass * speed * speed) / (float)2.f;
+	}
 
 	static FORCEINLINE FVector CalculateLinearMomentum_S(float mass, const FVector& velocity)
 	{

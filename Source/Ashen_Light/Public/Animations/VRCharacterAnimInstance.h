@@ -14,7 +14,7 @@ UCLASS()
 class ASHEN_LIGHT_API UVRCharacterAnimInstance : public UAnimInstance
 {
 	GENERATED_BODY()
-public:	
+public:
 	UVRCharacterAnimInstance(const FObjectInitializer& init);
 	/// <summary>
 	/// Tick Analog, 

@@ -30,6 +30,7 @@
 #include "Constants.h"
 #include "Subsystems/VRInteractionSubsystem.h"
 #include "Components/VRCharacter/Attributes/VRCharacterAttributeComponent.h"
+#include "Components/Base/HitDetectionSensor.h"
 
 AVRCharacter::AVRCharacter(const FObjectInitializer& init) : Super(init)
 {
@@ -176,6 +177,26 @@ AVRCharacter::AVRCharacter(const FObjectInitializer& init) : Super(init)
 		RightMotionControllerHitSensor->SetTrackingComponent(RightMotionController);
 	}
 
+	RightHitDetectionSensor = CreateDefaultSubobject<UHitDetectionSensor>(TEXT("Right Fist Hit Detection"));
+	if (RightHitDetectionSensor)
+	{
+		RightHitDetectionSensor->SetVelocitySensor(RightMotionControllerVelocitySensor);
+		RightHitDetectionSensor->SetOwner(this);
+		RightHitDetectionSensor->SetScanEnable(false);
+		RightHitDetectionSensor->SetIgnoredActors(&m_ActorsToIgnore);
+		RightHitDetectionSensor->SetupAttachment(RightMotionController);
+	}
+
+	LeftHitDetectionSensor = CreateDefaultSubobject<UHitDetectionSensor>(TEXT("Left Fist Hit Detection"));
+	if (LeftHitDetectionSensor)
+	{
+		LeftHitDetectionSensor->SetVelocitySensor(LeftMotionControllerVelocitySensor);
+		LeftHitDetectionSensor->SetOwner(this);
+		LeftHitDetectionSensor->SetScanEnable(false);
+		LeftHitDetectionSensor->SetIgnoredActors(&m_ActorsToIgnore);
+		LeftHitDetectionSensor->SetupAttachment(LeftMotionController);
+	}
+
 	GlobalStateBlackboard = NewObject<UStateBlackboard>();
 	//Configure State Managers
 	//Locomotion
@@ -279,6 +300,11 @@ AVRCharacter::AVRCharacter(const FObjectInitializer& init) : Super(init)
 void AVRCharacter::SetNewActorTransform(const FTransform& transform, bool sweep, FHitResult* outHit, ETeleportType teleType)
 {
 	SetActorTransform(transform, sweep, outHit, teleType);
+}
+
+float AVRCharacter::GetMass() const
+{
+	return CharacterAttributeComponent->BodyMass;
 }
 
 bool AVRCharacter::IsJumping() const
@@ -394,6 +420,15 @@ void AVRCharacter::BeginPlay()
 		vrInter->RegisterPawn(this);
 		vrInter->SetGrabSocketName(RightHandGrabSocketName, true);
 		vrInter->SetGrabSocketName(LeftHandGrabSocketName, false);
+	}
+
+	if (RightHitDetectionSensor)
+	{
+		RightHitDetectionSensor->SyncPosition();
+	}
+	if (LeftHitDetectionSensor)
+	{
+		LeftHitDetectionSensor->SyncPosition();
 	}
 }
 

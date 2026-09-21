@@ -30,6 +30,9 @@ public:
 
 	UPROPERTY(EditAnywhere, Category = "VR Camera Fade", meta = (ClampMin = "0.001", UIMin = "0.001"))
 	float CameraFadeDistance = 5.f;
+
+	UPROPERTY(EditAnywhere, Category = "Body Mass", meta = (DisplayName = "Mass of the body in kg"))
+	float BodyMass = 95.0f;
 #pragma endregion
 
 		

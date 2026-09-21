@@ -366,13 +366,13 @@ void UVRCharacterAnimInstance::CalculateSpineRotationAccordingToTheControllerLoc
 	//Length of the arm
 	float handLengthCached = handLength + lowerArmLength;
 	float delta = distFromShoulderToController - handLengthCached;
-	//Get Forwar Vector of the Skeletal Mesh Component
+	//Get Forward Vector of the Skeletal Mesh Component
 	FVector skelMeshForward = SkeletalMesh->GetRightVector();
 	//Normalized armVector
 	FVector armAxis = armVector.GetSafeNormal();
 	float prjAxis = FVector::DotProduct(skelMeshForward, armAxis);
 	float angle = 0.f;
-
+	//Case when real Motion Controller Position is greater then hand socket position - Calculate Spine Rotation
 	if (delta > 0.f && prjAxis > 0.f)
 	{
 		//Calculate Spine Rotation
@@ -381,6 +381,15 @@ void UVRCharacterAnimInstance::CalculateSpineRotationAccordingToTheControllerLoc
 		float r = (shoulderPos - spine_03Location).Size();
 		//sin(a) = delta / r, asin(sin(a)) = asin(delta / r) => a = asin(delta / r), asin(x) x in [-1 ; 1]
 		angle = FMath::RadiansToDegrees(FMath::Asin(FMath::Clamp(delta / r, -1.f, 1.f)));
+	}
+	else 
+	{
+		EVRControllerState state = right ? RightMotionControllerAnimState : LeftMotionControllerAnimState;
+		if (state == EVRControllerState::VRCS_Triggering)
+		{
+			//We should calculate Spine rotation cause we are going to deliver Hook punch
+			//To do implement Horizontal Delta Logic
+		}
 	}
 	//Cache angle for right and left hand
 	if (right)

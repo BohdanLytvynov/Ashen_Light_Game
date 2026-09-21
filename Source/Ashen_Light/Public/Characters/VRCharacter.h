@@ -6,13 +6,14 @@
 #include "Characters/CharacterBase.h"
 #include "Enums.h"
 #include "Interfaces/VRCharacterInterface.h"
+#include "Interfaces/PhysicsBody.h"
 #include "VRCharacter.generated.h"
 /**
  * 
  */
 
 UCLASS()
-class ASHEN_LIGHT_API AVRCharacter : public APawn, public IVRCharacterInterface
+class ASHEN_LIGHT_API AVRCharacter : public APawn, public IVRCharacterInterface, public IPhysicsBody
 {
 	GENERATED_BODY()
 	/// <summary>
@@ -142,6 +143,12 @@ protected:
 
 	UPROPERTY(VisibleAnywhere)
 	UStaticMeshComponent* RightMotionControllerHitTarget;
+	
+	UPROPERTY(VisibleAnywhere)
+	class UHitDetectionSensor* RightHitDetectionSensor;
+
+	UPROPERTY(VisibleAnywhere)
+	UHitDetectionSensor* LeftHitDetectionSensor;
 
 	//UI
 	//UPROPERTY(VisibleAnywhere)
@@ -432,6 +439,13 @@ public:
 	bool IsJumping() const;
 	void SetNewActorTransform(const FTransform& newTransform, bool sweep, FHitResult* outHit, ETeleportType teleType) override;
 #pragma endregion
+
+#pragma region IPhysicsBody
+
+	virtual float GetMass() const override;
+
+#pragma endregion
+
 
 private:
 	float cameraHeadDelta;//Delta between Camera Z coordinate and head bone Z coordinate. we use half of it to place Mesh correctly		
