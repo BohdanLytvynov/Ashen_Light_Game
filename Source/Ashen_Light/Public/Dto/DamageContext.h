@@ -18,17 +18,18 @@ public:
 		float effectiveMass,
 		const FHitResult& hit,
 		const FVector& normImpactVector)
+		: Ekin(eKin)
+		, EndLocation(endLocation)
+		, Hit(hit)
+		, ImpactTime(impactTime)
+		, EffectiveMass(effectiveMass)
+		, NormImpactVector(normImpactVector)
 	{		
-		Ekin = eKin;
-		EndLocation = endLocation;
-		Hit = hit;
-		ImpactTime = impactTime;
-		EffectiveMass = effectiveMass;
-		NormImpactVector = normImpactVector;
+		
 	}
 	~FDamageContext() = default;
 	/// <summary>
-	/// Kinetic Energy [J] = [kg*m^2/s^2]
+	/// Kinetic Energy [J] = [(kg*m^2)/s^2]
 	/// </summary>
 	UPROPERTY()
 	float Ekin;
@@ -57,7 +58,14 @@ public:
 	/// </summary>
 	UPROPERTY()
 	FVector NormImpactVector;
-
+	/// <summary>
+	/// Radius of the sphere used in a trace
+	/// </summary>
 	UPROPERTY()
 	float TraceSphereRadius;
+
+	void ToString(FString& str) const
+	{
+		str = FString::Printf(TEXT("Ek: %f J, Dt: %f s, Meff: %f kg, TrRad: %f cm"), Ekin, ImpactTime, EffectiveMass, TraceSphereRadius);
+	}
 };

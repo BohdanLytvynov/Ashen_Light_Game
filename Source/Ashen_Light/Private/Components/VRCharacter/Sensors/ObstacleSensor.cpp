@@ -19,7 +19,7 @@ void UObstacleSensor::DoScan(float DeltaTime)
 	UCapsuleComponent* caps = Cast<UCapsuleComponent>(comp);
 	if (!caps) return;
 	FHitResult hitResult;
-	FVector start = caps->GetComponentLocation();
+	FVector start = caps->GetComponentLocation() + SensorOffset;
 	FVector normDirection = m_ScanDirection.GetSafeNormal();
 	FVector end = start + normDirection * ObstackeScanDistance;
 	float radius = caps->GetScaledCapsuleRadius() * CollisionShapeRadiusScaleFactor;
@@ -46,6 +46,8 @@ void UObstacleSensor::Debug(UWorld* w, const FVector& start, const FVector& end,
 	if (ObjectHit)
 	{
 		DrawDebugCapsule(w, Hit.ImpactPoint, m_CapsHalfHeight, traceShapeRadius, FQuat::Identity, TraceHitColor, false, DebugDrawTime);
+		const FVector start = Hit.ImpactPoint;
+		DrawDebugDirectionalArrow(w, start, start + ImpactNormalArrowLength * Hit.ImpactNormal, ImpactNormalArrowSize, FColor::Blue, false, DebugDrawTime);
 	}
 	DrawDebugCapsule(w, start, m_CapsHalfHeight, traceShapeRadius, FQuat::Identity, TraceColorStart, false, DebugDrawTime);
 	DrawDebugCapsule(w, end, m_CapsHalfHeight, traceShapeRadius, FQuat::Identity, TraceColorEnd, false, DebugDrawTime);

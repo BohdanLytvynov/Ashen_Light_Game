@@ -20,11 +20,14 @@ public:
 	{
 		m_component = component;
 	}
-	FORCEINLINE USceneComponent* GetTrackingComponent() const
+	virtual USceneComponent* GetTrackingComponent() const
 	{
 		return m_component;
 	}
+	virtual void SetSensorEnable(bool enable);
 protected:
+	UPROPERTY(EditAnywhere, Category = "Sensor Config")
+	bool Enable = true;
 	UPROPERTY(EditAnywhere, Category = "Sensor Debug")
 	bool EnableDebug = false;
 	virtual bool CanScan() const;

@@ -19,11 +19,10 @@ public:
 protected:
 	// Called when the game starts or when spawned
 	virtual void BeginPlay() override;
-	void DisableCollision(UPrimitiveComponent* comp);
 	void ConfigureRoot();
 	void UpdateRoot();
 	float mutable PhysicalMass = 0.f;
-
+	bool GetItemSocketTransform(FTransform& outTransform, ERelativeTransformSpace space, bool primary) override;
 #pragma region Components
 	UPROPERTY(VisibleAnywhere)
 	class UShapeComponent* CollisionShape;
@@ -33,6 +32,12 @@ protected:
 
 	UPROPERTY(VisibleAnywhere)
 	UMeshComponent* GlowMesh;
+
+	UPROPERTY(VisibleAnywhere)
+	USceneComponent* PrimarySocket;
+
+	UPROPERTY(VisibleAnywhere)
+	USceneComponent* SecondarySocket;
 
 	//---State Managers---
 
@@ -70,7 +75,7 @@ protected:
 	class USimPhysicsItemState* SimPhysicsState;
 
 	//---Blackboards---
-	UPROPERTY(VisibleAnywhere)
+	UPROPERTY()
 	class UStateBlackboard* GlobalBlackboard;
 	
 	//---Sensors---
@@ -84,7 +89,7 @@ protected:
 	TArray<TEnumAsByte<EItemCapabilities>> ItemCapabilities;
 
 	UPROPERTY(EditAnywhere, Category = "Hover State Component")
-	float HoverDuration = 0.2f;
+	float HoverDuration = 0.1f;
 
 	//---Materials---
 	UPROPERTY(EditAnywhere, Category = "Hover State Component")
@@ -93,43 +98,38 @@ protected:
 	UPROPERTY(Transient)
 	class UMaterialInstanceDynamic* GlowMaterialInstance;
 
-	UPROPERTY(EditAnywhere, Category = "VR Interaction Sockets")
-	FName PrimaryGrabSocket = FName("PrimaryGrabSocket");
+	UPROPERTY(EditAnywhere, Category = "Hand Socket Debug")
+	bool DebugHandSockets = false;
 
-	UPROPERTY(EditAnywhere, Category = "VR Interaction Sockets")
-	FName SecondaryGrabSocket = FName("SecondaryGrabSocket");
+	UPROPERTY(EditAnywhere, Category="Hand Socket Debug")
+	float DebugHandSocketsSphereRadius = 4.f;
 
-	UPROPERTY(EditAnywhere, Category = "Debug")
-	bool EnableInteractionStatesDebug;
+	UPROPERTY(EditAnywhere, Category = "Hand Socket Debug")
+	FColor PrimaryHandSocketDebugColor = FColor::Blue;
 
-	UPROPERTY(EditAnywhere, Category = "Debug")
-	bool EnablePhysicsStatesDebug;
-
-	UPROPERTY(EditAnywhere, Category = "Debug")
-	bool EnableLifeCycleDebug;
+	UPROPERTY(EditAnywhere, Category = "Hand Socket Debug")
+	FColor SecondaryhandSocketDebugColor = FColor::Orange;
 #pragma endregion
 
 public:	
 	// Called every frame
 	virtual void Tick(float DeltaTime) override;
 #pragma region IInteractable
-	virtual void OnHoverCmd_Implementation(USceneComponent* hoverReasonComponent, EVRControllerHand hand, APawn* hoverReasonActor) override;
+	virtual void OnHoverCmd_Implementation(EVRControllerHand hand, APawn* hoverReasonActor) override;
 	virtual bool HasCapability(uint8 capability) const override;
 	virtual class UMeshComponent* GetGlowMesh() const override;
 	virtual class UMeshComponent* GetMesh() const override;
 	virtual UMaterialInstanceDynamic* GetGlowMaterialInstance() const override;
 	void GetVRControllerButtonState(EVRControllerHand hand, class FVRControllerButtonsState& state) override;
 	EVRControllerHand GetVRHand(bool primary) const override;
-	USceneComponent* GetVRHoverReason(bool primary) const override;
 	void ResetState() override;
 	void ResetStateForHand(bool primary) override;
-	class UShapeComponent* GetCollsiionShape() const override;
+	class UShapeComponent* GetCollisionShape() const override;
 	void SwitchPhysicsManager(EItemPhysicsState physicsState) override;
 	FVector GetLinearVelocity() const override;
-	void PromoteSecondaryToPrimary() override;
+	void SetHand(EVRControllerHand hand, bool primary) override;
 	APawn* GetItemOwner() const override;
 	FORCEINLINE UVRInteractionSubsystem* GetVRInterSubsystem() override;
-	FName GetItemSocketName(bool primary) override;
 	/// <summary>
 	/// Mass in Kg
 	/// </summary>
@@ -141,19 +141,21 @@ public:
 	/// </summary>
 	/// <param name="axis"></param>
 	/// <returns></returns>
-	FVector GetBasisVector(FName axis) const override;
+	virtual FVector GetUnitAxisVector(EAxis::Type axis) const override;
+	virtual USceneComponent* GetSocket(bool primary) const override;
+	void SetRelativeLocation(const FVector& location) override;
+	void SetRelativeTransform(const FTransform& t) override;
+	IVRCharacterInterface* AInteractableItem::GetVRCharacterInterface() const override;
+	IVRCharacterAnimInstanceInterface* AInteractableItem::GetVRCharacterAnimInstanceInterface() const override;
+	class UMotionControllerHitSensor* GetMotionControllerHitSensor(EVRControllerHand hand) const;
 #pragma endregion
 
 #pragma region IStateDriven
-	virtual FTransform GetActorTransform() override;
+	virtual FTransform GetActorTransform() const override;
 	virtual void SetNewActorLocation(const FVector& worldLocation, bool sweep, FHitResult* outHit, ETeleportType teleType) override;
 	virtual void SetNewActorTransform(const FTransform& newTransform, bool sweep, FHitResult* outHit, ETeleportType teleType) override;
 #pragma endregion
 private:
-	//Weak pointer to the primary hover reason component
-	TWeakObjectPtr<USceneComponent> m_hoverReasonPrimaryComponent;
-	//Weak pointer to the secondary hover reason component
-	TWeakObjectPtr<USceneComponent> m_hoverReasonSecondaryComponent;
 	//Weak pointer to the Item's owner
 	TWeakObjectPtr<APawn> m_OwningActor;
 	//Support for two Hand Grip

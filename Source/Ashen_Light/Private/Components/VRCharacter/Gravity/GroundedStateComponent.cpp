@@ -61,7 +61,7 @@ void UGroundedStateComponent::ApplyFallDamage(float damage)
 void UGroundedStateComponent::SnapToGround(IVRCharacterInterface* context)
 {
 	if (!context) return;
-	context->Move(FVector(0.f, 0.f, -1.f), SnapToGroundVelocity, true);
+	context->MoveInstant(FVector(0.f, 0.f, -1.f), SnapToGroundVelocity);
 	AdjustCapsuleLocation(context);
 }
 

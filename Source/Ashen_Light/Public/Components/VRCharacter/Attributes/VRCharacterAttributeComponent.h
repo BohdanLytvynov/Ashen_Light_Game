@@ -20,13 +20,13 @@ public:
 #pragma region UPROPERTIES
 
 	UPROPERTY(EditAnywhere, Category = "VR Locomotion", meta = (DisplayName = "Walk Speed"))
-	float WalkSpeed = 200.f;
+	float WalkSpeed = 150;
 
 	UPROPERTY(EditAnywhere, Category = "VR Locomotion", meta = (DisplayName = "Run Speed"))
-	float RunSpeed = 300.f;
+	float RunSpeed = 300;
 
 	UPROPERTY(EditAnywhere, Category = "VR Locomotion Thresholds")
-	float CrouchThreshold = 10.f;
+	float CrouchThreshold = 20.f;
 
 	UPROPERTY(EditAnywhere, Category = "VR Camera Fade", meta = (ClampMin = "0.001", UIMin = "0.001"))
 	float CameraFadeDistance = 5.f;

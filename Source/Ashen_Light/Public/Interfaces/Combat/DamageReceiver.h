@@ -23,5 +23,10 @@ class ASHEN_LIGHT_API IDamageReceiver
 
 	// Add interface functions to this class. This is the class that will be inherited to implement this interface.
 public:
+	/// <summary>
+	/// Responsible for sending damage to the Object that was hit by the Kinetic Impact
+	/// </summary>
+	/// <param name="context">Damage Properties</param>
+	/// <returns>The amount of the Ek in [J] that must be sent to the next layer</returns>
 	virtual float HandleDamage(const FDamageContext& context) = 0;
 };

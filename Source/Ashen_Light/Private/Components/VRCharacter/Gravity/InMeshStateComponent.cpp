@@ -52,6 +52,16 @@ void UInMeshStateComponent::OnStateExit()
 	{
 		vrChar->ApplyCameraFade(CurrentCameraFadeOpacity);
 	}
+	UStateManagerComponent* stateMan = GetStateManager();
+	if (!stateMan) return;
+	SetGlobalBlackBoardValue(stateMan, Constants::LocomotionState::InMesh, false);
+}
+
+void UInMeshStateComponent::OnStateEnter()
+{
+	UStateManagerComponent* stateMan = GetStateManager();
+	if (!stateMan) return;
+	SetGlobalBlackBoardValue(stateMan, Constants::LocomotionState::InMesh, true);
 }
 
 void UInMeshStateComponent::CollectSensorsData(IVRCharacterInterface* vrChar)
@@ -64,7 +74,7 @@ void UInMeshStateComponent::CollectSensorsData(IVRCharacterInterface* vrChar)
 	m_CameraInMesh = cameraHitSensor->IsHit();
 	m_CameraHit = cameraHitSensor->GetHit();
 }
-PRAGMA_DISABLE_OPTIMIZATION
+
 void UInMeshStateComponent::CalculateFadeOpacity(IVRCharacterInterface* vrChar, float DeltaTime)
 {
 	if (!vrChar) return;
@@ -80,4 +90,4 @@ void UInMeshStateComponent::CalculateFadeOpacity(IVRCharacterInterface* vrChar, 
 	const float targetCameraFadeOpacity = FMath::Clamp(PenetrationDepth / SafeFadeDistance, 0.f, 1.f);
 	CurrentCameraFadeOpacity = FMath::FInterpTo(CurrentCameraFadeOpacity, targetCameraFadeOpacity, DeltaTime, CameraFadeInterpConstant);
 }
-PRAGMA_ENABLE_OPTIMIZATION
+

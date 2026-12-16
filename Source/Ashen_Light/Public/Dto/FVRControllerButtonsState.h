@@ -8,6 +8,7 @@
 /**
  * 
  */
+
 class ASHEN_LIGHT_API FVRControllerButtonsState
 {
 public:
@@ -28,6 +29,12 @@ public:
     UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = "VR Input|Axes")
     FVector2D ThumbstickVector = FVector2D::ZeroVector;
     
+    UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = "VR Input|Axes")
+    float PrimaryButtonAxis = 0.f;
+
+    UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = "VR Input|Axes")
+    float SecondaryButtonAxis = 0.f;
+
     // 2. DIGITAL BUTTON PRESSES
 
     /** True if the index trigger is fully down */

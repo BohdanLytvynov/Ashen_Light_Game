@@ -17,12 +17,16 @@
 #include "Components/Base/VelocitySensor.h"
 #include "Engine/StaticMeshSocket.h"
 #include "Engine/SkeletalMeshSocket.h"
+#include "Utilities/Collision/CollisionUtility.h"
+#include "PhysicsEngine/PhysicsConstraintComponent.h"
+#include "Interfaces/VRCharacterInterface.h"
+#include "Interfaces/Animations/IVRCharacterAnimInstance.h"
+#include "DrawDebugHelpers.h"
 
 AInteractableItem::AInteractableItem(const FObjectInitializer& init) : Super(init)
 {
 	PrimaryActorTick.bCanEverTick = true;
 	// Create shared state blackboard
-	GlobalBlackboard = CreateDefaultSubobject<UStateBlackboard>(TEXT("Global State Blackboard"));
 	LifeCycleStateManger = CreateDefaultSubobject<UStateManagerComponent>(TEXT("Life Cycle Manager Component1"));
 	InteractiveStateManager = CreateDefaultSubobject<UStateManagerComponent>(TEXT("Interaction Manager Component1"));
 
@@ -57,7 +61,6 @@ AInteractableItem::AInteractableItem(const FObjectInitializer& init) : Super(ini
 		InteractiveStateManager->RegisterState(HoverInteractionstate);
 		InteractiveStateManager->RegisterState(PullingInteractionState);
 		InteractiveStateManager->RegisterState(GrabItemInteractionState);
-		InteractiveStateManager->AddGlobalBlackBoard(GlobalBlackboard);
 
 		// Configure allowed transitions between interactive states
 		InteractiveStateManager->BuildStateMatrix(4);
@@ -69,8 +72,8 @@ AInteractableItem::AInteractableItem(const FObjectInitializer& init) : Super(ini
 				mat->Set(true, EItemInteractiveState::EIIS_Pulling, EItemInteractiveState::EIIS_Idle);
 				mat->Set(true, EItemInteractiveState::EIIS_Hovered, EItemInteractiveState::EIIS_Grab);
 				mat->Set(true, EItemInteractiveState::EIIS_Grab, EItemInteractiveState::EIIS_Idle);
+				mat->Set(true, EItemInteractiveState::EIIS_Pulling, EItemInteractiveState::EIIS_Grab);
 			});
-		InteractiveStateManager->SwitchState(EItemInteractiveState::EIIS_Idle);
 	}
 
 	// Initialize and register physics state machine
@@ -98,12 +101,14 @@ AInteractableItem::AInteractableItem(const FObjectInitializer& init) : Super(ini
 		PhysicsStateManager->RegisterState(DisablePhysicsState);
 		PhysicsStateManager->RegisterState(KinematicItemState);
 		PhysicsStateManager->RegisterState(SimPhysicsState);
-		PhysicsStateManager->AddGlobalBlackBoard(GlobalBlackboard);
-		PhysicsStateManager->SwitchState(EItemPhysicsState::EIGS_DisablePhysics);
+		//No State Matrix Required
 	}
-
+	
 	//Sensors
 	VelocitySensor = CreateDefaultSubobject<UVelocitySensor>(TEXT("Velocity Sensor"));
+	//Interaction Sockets
+	PrimarySocket = CreateDefaultSubobject<USceneComponent>(TEXT("Primary Grab Socket"));
+	SecondarySocket = CreateDefaultSubobject<USceneComponent>(TEXT("Secondary Grab Socket"));
 }
 
 void AInteractableItem::BeginPlay()
@@ -128,8 +133,11 @@ void AInteractableItem::BeginPlay()
 		}
 	}
 
-	if (InteractiveStateManager)
+	GlobalBlackboard = NewObject<UStateBlackboard>();
+
+	if (InteractiveStateManager && GlobalBlackboard)
 	{
+		InteractiveStateManager->AddGlobalBlackBoard(GlobalBlackboard);
 		InteractiveStateManager->BeginPlay();
 		InteractiveStateManager->SetEnumToStrConverter([](uint8 e) -> FString
 				{
@@ -147,9 +155,11 @@ void AInteractableItem::BeginPlay()
 					}
 					return FString("");
 				});
+		InteractiveStateManager->SwitchState(EItemInteractiveState::EIIS_Idle);
 	}
-	if (PhysicsStateManager)
+	if (PhysicsStateManager && GlobalBlackboard)
 	{
+		PhysicsStateManager->AddGlobalBlackBoard(GlobalBlackboard);
 		PhysicsStateManager->BeginPlay();
 		PhysicsStateManager->SetEnumToStrConverter([](uint8 e) -> FString
 				{
@@ -165,6 +175,7 @@ void AInteractableItem::BeginPlay()
 					}
 					return FString("");
 				});
+		PhysicsStateManager->SwitchState(EItemPhysicsState::EIGS_DisablePhysics);
 	}
 	if (LifeCycleStateManger)
 	{
@@ -195,9 +206,19 @@ void AInteractableItem::Tick(float DeltaTime)
 	{
 		LifeCycleStateManger->OnTick(DeltaTime);
 	}
+	
+	if (DebugHandSockets)
+	{
+		UWorld* w = GetWorld();
+		if (w)
+		{
+			DrawDebugSphere(w, PrimarySocket->GetComponentLocation(), DebugHandSocketsSphereRadius, 6, PrimaryHandSocketDebugColor);
+			DrawDebugSphere(w, SecondarySocket->GetComponentLocation(), DebugHandSocketsSphereRadius, 6, SecondaryhandSocketDebugColor);
+		}
+	}
 }
 
-void AInteractableItem::OnHoverCmd_Implementation(USceneComponent* hoverReasonComponent, EVRControllerHand hand, APawn* hoverReasonActor)
+void AInteractableItem::OnHoverCmd_Implementation(EVRControllerHand hand, APawn* hoverReasonActor)
 {
 	m_OwningActor = hoverReasonActor;
 	if (!InteractiveStateManager) return;
@@ -210,8 +231,7 @@ void AInteractableItem::OnHoverCmd_Implementation(USceneComponent* hoverReasonCo
 	{
 		if (hand != m_PrimaryHand && m_SecondaryHand == EVRControllerHand::None)
 		{
-			m_SecondaryHand = hand;
-			m_hoverReasonSecondaryComponent = hoverReasonComponent;
+			m_SecondaryHand = hand;			
 		}
 		return;
 	}
@@ -222,7 +242,6 @@ void AInteractableItem::OnHoverCmd_Implementation(USceneComponent* hoverReasonCo
 		if (hand != m_PrimaryHand && m_SecondaryHand == EVRControllerHand::None)
 		{
 			m_SecondaryHand = hand;
-			m_hoverReasonSecondaryComponent = hoverReasonComponent;
 		}
 
 		// Keep resetting the timer every frame as long as hover events keep coming
@@ -231,14 +250,10 @@ void AInteractableItem::OnHoverCmd_Implementation(USceneComponent* hoverReasonCo
 	}
 
 	// 3. Initial transition to Hovered state (e.g. from Idle), hover for the first time
-	if (!m_hoverReasonPrimaryComponent.IsValid())
-	{
-		m_hoverReasonPrimaryComponent = hoverReasonComponent;
-		m_PrimaryHand = hand;
+	m_PrimaryHand = hand;
 
-		InteractiveStateManager->SwitchState(EItemInteractiveState::EIIS_Hovered);
-		StartHoverTimer();
-	}
+	InteractiveStateManager->SwitchState(EItemInteractiveState::EIIS_Hovered);
+	StartHoverTimer();
 }
 
 bool AInteractableItem::HasCapability(uint8 capability) const
@@ -274,12 +289,7 @@ EVRControllerHand AInteractableItem::GetVRHand(bool primary) const
 	return primary ? m_PrimaryHand : m_SecondaryHand;
 }
 
-USceneComponent* AInteractableItem::GetVRHoverReason(bool primary) const
-{
-	return primary ? m_hoverReasonPrimaryComponent.Get() : m_hoverReasonSecondaryComponent.Get();
-}
-
-FTransform AInteractableItem::GetActorTransform()
+FTransform AInteractableItem::GetActorTransform() const
 {
 	return Super::GetActorTransform();
 }
@@ -337,9 +347,7 @@ UVRInteractionSubsystem* AInteractableItem::GetVRInterSubsystem()
 }
 
 void AInteractableItem::ResetState()
-{
-	m_hoverReasonPrimaryComponent = nullptr;
-	m_hoverReasonSecondaryComponent = nullptr;
+{	
 	m_OwningActor = nullptr;
 	m_PrimaryHand = EVRControllerHand::None;
 	m_SecondaryHand = EVRControllerHand::None;
@@ -355,16 +363,14 @@ void AInteractableItem::ResetStateForHand(bool primary)
 	if (primary)
 	{
 		m_PrimaryHand = EVRControllerHand::None;
-		m_hoverReasonPrimaryComponent = nullptr;
 	}
 	else
 	{
 		m_SecondaryHand = EVRControllerHand::None;
-		m_hoverReasonSecondaryComponent = nullptr;
 	}
 }
 
-UShapeComponent* AInteractableItem::GetCollsiionShape() const
+UShapeComponent* AInteractableItem::GetCollisionShape() const
 {
 	return CollisionShape;
 }
@@ -394,32 +400,21 @@ FVector AInteractableItem::GetLinearVelocity() const
 	return FVector::ZeroVector;
 }
 
-void AInteractableItem::PromoteSecondaryToPrimary()
+void AInteractableItem::SetHand(EVRControllerHand hand, bool primary)
 {
-	if (m_SecondaryHand == EVRControllerHand::None) return;
-
-	m_PrimaryHand = m_SecondaryHand;
-	m_SecondaryHand = EVRControllerHand::None;
-	m_hoverReasonPrimaryComponent = m_hoverReasonSecondaryComponent;
-	m_hoverReasonSecondaryComponent = nullptr;
+	if (primary)
+	{
+		m_PrimaryHand = hand;
+	}
+	else
+	{
+		m_SecondaryHand = hand;
+	}
 }
 
 APawn* AInteractableItem::GetItemOwner() const
 {
 	return m_OwningActor.Get();
-}
-
-FName AInteractableItem::GetItemSocketName(bool primary)
-{
-	if (primary)
-	{
-		return PrimaryGrabSocket;
-	}
-	else
-	{
-		return SecondaryGrabSocket;
-	}
-	return NAME_None;
 }
 
 float AInteractableItem::GetPhysicalMass() const
@@ -449,39 +444,65 @@ UPrimitiveComponent* AInteractableItem::GetPhysicsRootComponent() const
 	return Cast<UPrimitiveComponent>(GetRootComponent());
 }
 
-FVector AInteractableItem::GetBasisVector(FName axis) const
+FVector AInteractableItem::GetUnitAxisVector(EAxis::Type axis) const
 {
-	if (axis == FName("X"))
+	switch (axis)
 	{
-		return GetActorForwardVector();
+	case EAxis::None:
+		return FVector::ZeroVector;
+	case EAxis::X:
+		return Super::GetActorForwardVector();
+	case EAxis::Y:
+		return Super::GetActorRightVector();
+	case EAxis::Z:
+		return Super::GetActorUpVector();
 	}
-	else if(axis == FName("Y"))
-	{
-		return GetActorRightVector();
-	}
-	else if(axis == FName("Z"))
-	{
-		return GetActorUpVector();
-	}
-	checkf(false, TEXT("Invalid axis name: %s passed to GetBasisVector!"), *axis.ToString());
+
 	return FVector::ZeroVector;
 }
 
-void AInteractableItem::DisableCollision(UPrimitiveComponent* comp)
+USceneComponent* AInteractableItem::GetSocket(bool primary) const
 {
-	if (!comp) return;
-	comp->SetSimulatePhysics(false);
-	comp->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-	comp->SetCollisionResponseToAllChannels(ECollisionResponse::ECR_Ignore);
+	return primary? PrimarySocket : SecondarySocket;
+}
+
+void AInteractableItem::SetRelativeLocation(const FVector& location)
+{
+	SetRelativeLocation(location);
+}
+
+void AInteractableItem::SetRelativeTransform(const FTransform& t)
+{
+	SetRelativeTransform(t);
+}
+
+IVRCharacterInterface* AInteractableItem::GetVRCharacterInterface() const
+{
+	if (!m_OwningActor.IsValid()) return nullptr;
+	return Cast<IVRCharacterInterface>(m_OwningActor.Get());
+}
+
+IVRCharacterAnimInstanceInterface* AInteractableItem::GetVRCharacterAnimInstanceInterface() const
+{
+	IVRCharacterInterface* charI = GetVRCharacterInterface();
+	if (!charI) return nullptr;
+	return Cast<IVRCharacterAnimInstanceInterface>(charI->GetAnimInstanceAsInterface());
+}
+
+UMotionControllerHitSensor* AInteractableItem::GetMotionControllerHitSensor(EVRControllerHand hand) const
+{
+	if (hand == EVRControllerHand::None) return nullptr;
+	IVRCharacterInterface* charI = GetVRCharacterInterface();
+	if (!charI) return nullptr;
+	bool right = hand == EVRControllerHand::Right;
+	return charI->GetMotionControllerHitSensor(right);
 }
 
 void AInteractableItem::ConfigureRoot()
 {
 	if (!CollisionShape) return;
 	CollisionShape->SetSimulatePhysics(false);
-	CollisionShape->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
-	CollisionShape->SetCollisionResponseToAllChannels(ECR_Ignore);
-	CollisionShape->SetCollisionResponseToChannel(ECC_Visibility, ECR_Block);
+	FCollisionUtility::ConfigureCollisionShapeForTraceQueries(CollisionShape);
 }
 
 void AInteractableItem::UpdateRoot()
@@ -494,10 +515,46 @@ void AInteractableItem::UpdateRoot()
 	if (ItemMesh)
 	{
 		ItemMesh->SetupAttachment(CollisionShape);
+		ItemMesh->SetReceivesDecals(false);
 	}
 	if (GlowMesh && ItemMesh)
 	{
 		GlowMesh->SetupAttachment(ItemMesh);
 	}
+	if (PrimarySocket)
+	{
+		PrimarySocket->SetupAttachment(CollisionShape);
+	}
+	if (SecondarySocket)
+	{
+		SecondarySocket->SetupAttachment(CollisionShape);
+	}
 }
 
+bool AInteractableItem::GetItemSocketTransform(FTransform& outTransform, ERelativeTransformSpace space, bool primary)
+{
+	USceneComponent* Socket = GetSocket(primary);
+	if (!Socket) return false;
+
+	switch (space)
+	{
+		case RTS_World:
+		{
+			outTransform = Socket->GetComponentTransform();
+			return true;
+		}
+		case RTS_Actor:
+		{
+			USceneComponent* Root = GetRootComponent();
+			if (!Root) return false;
+			outTransform = Socket->GetComponentTransform().GetRelativeTransform(Root->GetComponentTransform());
+			return true;
+		}
+		case RTS_Component:
+		{
+			outTransform = Socket->GetRelativeTransform();
+			return true;
+		}
+	}
+	return false;
+}

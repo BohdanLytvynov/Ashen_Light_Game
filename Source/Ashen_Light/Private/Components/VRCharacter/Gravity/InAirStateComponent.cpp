@@ -32,7 +32,7 @@ void UInAirStateComponent::OnStateTick(float DeltaTime)
 	if (CheckAndHandleClimbing(context, stateManager)) return;
 	if (CheckAndHandleGroundHit(context, stateManager, VerticalVelocity)) return;
 	ApplyGravity(DeltaTime);	
-	context->Move(FVector(LastHorizontalVelocity.X, LastHorizontalVelocity.Y, VerticalVelocity), 1.f, true);
+	context->MoveInstant(FVector(LastHorizontalVelocity.X, LastHorizontalVelocity.Y, VerticalVelocity), 1.f);
 }
 
 void UInAirStateComponent::OnStateEnter()

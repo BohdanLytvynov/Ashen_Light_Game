@@ -32,7 +32,7 @@ public:
 	/// <param name="hand"> - Hand that hovered the item</param>
 	/// <param name="hoverReasonActor"> - Hand's owner</param>
 	UFUNCTION(BlueprintNativeEvent, BlueprintCallable)
-	void OnHoverCmd(USceneComponent* hoverReasonComponent, EVRControllerHand hand, APawn* hoverReasonActor);
+	void OnHoverCmd(EVRControllerHand hand, APawn* hoverReasonActor);
 	/// <summary>
 	/// Does item has a certain capability?
 	/// </summary>
@@ -67,12 +67,6 @@ public:
 	/// <returns>Returns primary or secondary hand</returns>
 	virtual EVRControllerHand GetVRHand(bool primary) const = 0;
 	/// <summary>
-	/// Get Primary or Secondary Hover Reason Component
-	/// </summary>
-	/// <param name="primary"> - True if we want the primary hover reason component</param>
-	/// <returns>Primary / Secondary hover reason component</returns>
-	virtual USceneComponent* GetVRHoverReason(bool primary) const = 0;
-	/// <summary>
 	/// Get the owner of the item
 	/// </summary>
 	/// <returns>Owner of the Item</returns>
@@ -84,7 +78,7 @@ public:
 	/// <summary>
 	/// Gets the root of the Interactable Object (It will be some shape)
 	/// </summary>
-	virtual class UShapeComponent* GetCollsiionShape() const = 0;
+	virtual class UShapeComponent* GetCollisionShape() const = 0;
 	/// <summary>
 	/// Switch physics state to the next state
 	/// </summary>
@@ -97,23 +91,17 @@ public:
 	/// <returns>Linear Velocity</returns>
 	virtual FVector GetLinearVelocity() const = 0;
 	/// <summary>
-	/// Switch the primary to secondary data, case when we pass item to other hand
-	/// </summary>
-	virtual void PromoteSecondaryToPrimary() = 0;
-	/// <summary>
 	/// Set Primary / Secondary Hand data to default
 	/// </summary>
 	/// <param name="primary"></param>
 	virtual void ResetStateForHand(bool primary) = 0;
 	virtual class UVRInteractionSubsystem* GetVRInterSubsystem() = 0;
-	virtual FName GetItemSocketName(bool primary) = 0;
+	virtual bool GetItemSocketTransform(FTransform& outTransform, ERelativeTransformSpace space, bool primary) = 0;
 	virtual float GetPhysicalMass() const = 0;
 	virtual UPrimitiveComponent* GetPhysicsRootComponent() const = 0;
-	/// <summary>
-	/// Get basis Vector according to Axis: XYZ
-	/// </summary>
-	/// <param name="axis"></param>
-	/// <returns></returns>
-	virtual FVector GetBasisVector(FName axis) const = 0;
-protected:
+	virtual USceneComponent* GetSocket(bool primary) const = 0;
+	virtual void SetHand(EVRControllerHand hand, bool primary) = 0;
+	virtual class IVRCharacterInterface* GetVRCharacterInterface() const = 0;
+	virtual class IVRCharacterAnimInstanceInterface* GetVRCharacterAnimInstanceInterface() const = 0;
+	virtual class UMotionControllerHitSensor* GetMotionControllerHitSensor(EVRControllerHand hand) const = 0;
 };

@@ -2,24 +2,30 @@
 
 
 #include "Components/Base/DamageReceiverComponent.h"
-#include "CollisionChannelsMapping.h"
+#include "Utilities/Collision/CollisionUtility.h"
 
 // Sets default values for this component's properties
 UDamageReceiverComponent::UDamageReceiverComponent(const FObjectInitializer& init) : Super(init)
 {
-	
+	PrimaryComponentTick.bCanEverTick = false;
+	//We don't need the construction of the DA cause we use construction only for the Subcomponents
+	ImpactMaterial = nullptr;
 }
 
 float UDamageReceiverComponent::HandleDamage(const FDamageContext& context)
 {
-	return 0.f;//No absorbtion full impact
+	return 0.f;//Full Ek Absorbtion
 }
 
-void UDamageReceiverComponent::ConfigureCollision(UPrimitiveComponent* comp)
+void UDamageReceiverComponent::ConfigurePhysics(UPrimitiveComponent* comp)
 {
 	if (!comp) return;
-	comp->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
-	comp->SetCollisionResponseToAllChannels(ECollisionResponse::ECR_Ignore);
-	comp->SetCollisionResponseToChannel(ECollisionChannel::ECC_Visibility, ECollisionResponse::ECR_Block);
-	comp->SetCollisionObjectType(ECC_DamageReceiver);
+	comp->SetSimulatePhysics(false);
+}
+
+void UDamageReceiverComponent::ConfigureRootCollision(UPrimitiveComponent* comp)
+{
+	if (!comp) return;
+	FCollisionUtility::ConfigureCollisionShapeForTraceQueries(comp);
+	comp->SetCollisionObjectType(ECC_WorldDynamic);
 }

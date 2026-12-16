@@ -23,7 +23,7 @@ class ASHEN_LIGHT_API IVRCharacterInterface : public ICharacterInterface
 
 	// Add interface functions to this class. This is the class that will be inherited to implement this interface.
 public:
-	virtual class UMotionControllerComponent* GetMotionController(bool right) const = 0;	
+	virtual class UMotionControllerComponent* GetMotionController(bool right) const = 0;
 	virtual class UMotionControllerHitSensor* GetMotionControllerHitSensor(bool right) const = 0;
 	virtual class UCameraComponent* GetVRCamera() const = 0;
 	virtual class UCameraFadeSensor* GetCameraFadeSensor() const = 0;
@@ -36,4 +36,6 @@ public:
 	virtual bool IsGrounded() const = 0;
 	virtual float GetInitPlayerHeight() const = 0;
 	virtual void ApplyCameraFade(float cameraFadeOpacity) = 0;
+	virtual class IVRCharacterAnimInstanceInterface* GetAnimInstanceAsInterface() const = 0;
+	virtual float GetCurrentStepHeight() const = 0;
 };

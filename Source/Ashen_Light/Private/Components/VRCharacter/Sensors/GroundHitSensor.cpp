@@ -13,8 +13,8 @@ void UGroundHitSensor::DoScan(float DeltaTime)
 	if (!CanScan()) return;
 	UWorld* w = GetWorld();
 	if (!w) return;
-	FVector start = GetTrackingComponent()->GetComponentLocation();
-	FVector end = start - FVector(0.f, 0.f, (CapsuleHalfHeight * 2 + GroundDetectionThreshold));
+	FVector start = GetTrackingComponent()->GetComponentLocation() + SensorOffset;
+	FVector end = start - FVector(0.f, 0.f, (CapsuleHalfHeight * CapsuleHalfHeightMultiplier + GroundDetectionThreshold));
 	TArray<FHitResult> outHits;
 	const bool hitAny = DoScanInternalMulti(w, outHits, start, end, FQuat::Identity, 
 		 FCollisionShape::MakeSphere(GroundTraceSphere), false);

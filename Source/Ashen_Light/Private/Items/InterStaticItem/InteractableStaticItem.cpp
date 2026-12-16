@@ -2,17 +2,18 @@
 
 
 #include "Items/InterStaticItem/InteractableStaticItem.h"
+#include "Utilities/Collision/CollisionUtility.h"
 
 AInteractableStaticItem::AInteractableStaticItem(const FObjectInitializer& init) : Super(init)
 {
 	ItemMesh = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("Static Mesh Component"));
 	if (ItemMesh)
 	{
-		DisableCollision(ItemMesh);
+		FCollisionUtility::ConfigureGrabableItem(ItemMesh);
 	}
 	GlowMesh = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("Glow Static Mesh Component"));
 	if (GlowMesh)
 	{
-		DisableCollision(GlowMesh);
+		FCollisionUtility::DisablePhysicsAndCollision(GlowMesh);
 	}
 }

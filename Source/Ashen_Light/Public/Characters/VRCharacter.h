@@ -36,13 +36,13 @@ protected:
 
 #pragma region Components
 
-	UPROPERTY(VisibleAnywhere, meta = (Tooltip = "Origin of the Tracking Space. Camera Component moves in this coordinate space."))
+	UPROPERTY(VisibleAnywhere, meta = (ToolTip = "Origin of the Tracking Space. Camera Component moves in this coordinate space."))
 	class USceneComponent* TrackingSpaceOrigin;
 
-	UPROPERTY(VisibleAnywhere, meta = (Tooltip = "VRCamera that will follow the VR Device in a Tracking Space"))
+	UPROPERTY(VisibleAnywhere, meta = (ToolTip = "VRCamera that will follow the VR Device in a Tracking Space"))
 	class UCameraComponent* CameraComponent;
 
-	UPROPERTY(VisibleDefaultsOnly, meta = (Tooltip = "Collision Capsule"))
+	UPROPERTY(VisibleDefaultsOnly, meta = (ToolTip = "Collision Capsule"))
 	class UCapsuleComponent* CapsuleCollisionComponent;
 
 	UPROPERTY(VisibleAnywhere)
@@ -89,7 +89,7 @@ protected:
 	UPROPERTY(VisibleAnywhere)
 	UStateManagerComponent* GravityStateManager;
 
-	UPROPERTY(VisibleAnywhere)
+	UPROPERTY()
 	class UStateBlackboard* GlobalStateBlackboard;
 
 	//---State Components
@@ -119,6 +119,9 @@ protected:
 
 	UPROPERTY(VisibleAnywhere)
 	class UGroundHitSensor* GroundHitSensor;
+
+	UPROPERTY(VisibleAnywhere)
+	UGroundHitSensor* GroundHitSensor_2;//We use it to calculate the current step height
 
 	UPROPERTY(VisibleAnywhere)
 	class UVelocitySensor* CameraVelocitySensor;
@@ -160,32 +163,31 @@ protected:
 #pragma endregion
 
 #pragma region UPROPERTIES
-	UPROPERTY(EditAnywhere, Category = "VR Locomotion Decals", meta = (DisplayName = "Locomotion Dead Zone Radius", ClampMin = "0.001", UIMin = "0.001"))
-	float DeadZoneRadius = 40.f;
 
-	UPROPERTY(EditAnywhere, Category = "VR Locomotion Decals", meta = (DisplayName = "Locomotion Dead Zone Height", ClampMin = "0.001", UIMin = "0.001"))
-	float DeadZoneHeight = 300.f;
+	UPROPERTY(EditAnywhere, Category = "VR Offsets")
+	float CapsuleSyncInterpConstant = 10.f;
 
-	UPROPERTY(EditAnywhere, Category = "VR Locomotion Decals", meta = (DisplayName = "Locomotion Active Zone Radius", ClampMin = "0.001", UIMin = "0.001"))
-	float ActiveZoneRadius = 120.f;
+	UPROPERTY(EditAnywhere, Category = "VR SImulation", meta = (ToolTip = "If true - try to find emulator where VREmulatorId == Id of the Emulator in the World"))
+	bool EnableInputEmulation = false;
 
-	UPROPERTY(EditAnywhere, Category = "VR Locomotion Decals", meta = (DisplayName = "Locomotion Active Zone Height", ClampMin = "0.001", UIMin = "0.001"))
-	float ActiveZoneHeight = 300.f;
+	UPROPERTY(EditAnywhere, Category = "VR Simulation", meta = (ToolTip = "Used to bind the VRMotionControllerEmulator to the current VR Character"))
+	int32 VREmulatorId = 1;
 
-	UPROPERTY(EditAnywhere, Category = "VR Locomotion Decals", meta = (DisplayName = "Player Anchor Radius", ClampMin = "0.001", UIMin = "0.001"))
-	float PlayerAnchorZoneRadius = 60.f;
+	UPROPERTY(EditAnywhere, Category = "VR Simulation", meta = (ToolTip = "Player height that will be used in Simulation"))
+	float PlayerPreviewHeight = 185.f;
 
-	UPROPERTY(EditAnywhere, Category = "VR Locomotion Decals", meta = (DisplayName = "Locomotion Player Anchor Height", ClampMin = "0.001", UIMin = "0.001"))
-	float PlayerAnchorZoneHeight = 300.f;
+	UPROPERTY(EditAnywhere, Category = "VR Mesh", meta = (ToolTip="Mesh rotation threshold. [deg]"))
+	float MeshRotationAngle = 30.f;
 
-	UPROPERTY(EditAnywhere, Category = "VR Grab Mechanics")
-	FName RightHandGrabSocketName = FName(TEXT("hand_r_grip"));
+	UPROPERTY(EditAnywhere, Category = "VR Mesh", meta = (ToolTip = "Mesh min rotation threshold"))
+	float MinMeshRotationAngle = 0.5f;
 
-	UPROPERTY(EditAnywhere, Category = "VR Grab Mechanics")
-	FName LeftHandGrabSocketName = FName(TEXT("hand_l_grip"));
+	UPROPERTY(EditAnywhere, Category = "VR Mesh")
+	float MeshRotInterpConstant = 20.f;
 
-	UPROPERTY(EditAnywhere, Category = "VR Simulation", meta = (Tooltip = "Player height that will be used in Simulation"))
-	float PlayerPreviewHeight = 186.f;
+	UPROPERTY(EditAnywhere, Category = "VR Mesh")
+	float MeshSyncThreshold = 5.f;
+
 #pragma endregion
 
 #pragma region UFunctions
@@ -205,7 +207,7 @@ protected:
 	/// Lazly get the VRCharacterAnimInstance
 	/// </summary>
 	/// <returns></returns>
-	class UVRCharacterAnimInstance* GetCharAnimInstance();
+	class UVRCharacterAnimInstance* GetCharAnimInstance() const;
 
 	/// <summary>
 	/// Set all Input actions binding here
@@ -300,6 +302,14 @@ protected:
 	///---TRIGGER AXIS---
 	virtual void OnLeftTriggerAxisChanged(float value);
 	virtual void OnRightTriggerAxisChanged(float value);
+
+	///---PRIMARY BUTTON AXIS---
+	virtual void OnRightPrimaryButtonAxisChanged(float value);
+	virtual void OnLeftPrimaryButtonAxisChanged(float value);
+
+	///---SECONDARY BUTTON AXIS---
+	virtual void OnRightSecondaryButtonAxisChanged(float value);
+	virtual void OnLeftSecondaryButtonAxisChanged(float value);
 #pragma endregion
 
 	/// <summary>
@@ -323,7 +333,7 @@ protected:
 	/// <summary>
 	/// Updates capsule component position according to the camera position in the Tracking Space
 	/// </summary>
-	void UpdateCapsuleComponentPosition();
+	void UpdateCapsuleComponentPosition(float DeltaTime);
 	/// <summary>
 	/// Rotates Skeletal mesh according to HMD orientation
 	/// </summary>
@@ -333,17 +343,6 @@ protected:
 
 #pragma region Editor Callable functions
 
-#if WITH_EDITOR
-	/// <summary>
-	/// Called when property changed in the Editor UI
-	/// </summary>
-	/// <param name="PropertyChangedEvent"></param>
-	virtual void PostEditChangeProperty(FPropertyChangedEvent& PropertyChangedEvent) override;
-
-#endif
-
-#pragma endregion
-
 public:
 	// Called every frame
 	virtual void Tick(float DeltaTime) override;
@@ -352,23 +351,15 @@ public:
 	/// </summary>
 	/// <returns>[0 ; 1] Ground Velocity Ratio</returns>
 	float GetGroundVelocityRatio() const;
-
-	/// <summary>
-	/// Updates delta between camera and head bone of the Skeletal Mesh
-	/// </summary>
-	/// <param name="delta"></param>
-	FORCEINLINE void UpdateCameraHeadDelta(float delta)
-	{
-		cameraHeadDelta = delta;
-	}
-
 	AActor* GetObstacle(bool& outHit, FHitResult& ouHitResult) const;
 	bool GetGroundHit(FHitResult& hit) const;
-
 #pragma region IVRCharacterInterface
-	void Move(const FVector& vel, bool instant = false);
-
-	virtual void Move(const FVector& dir, float value, bool instant = false) override;
+	virtual FVector GetUnitAxisVector(EAxis::Type axis) const override;
+	virtual void SetRelativeLocation(const FVector& location) override;
+	virtual void SetRelativeTransform(const FTransform& t) override;
+	float GetCurrentStepHeight() const override;
+	virtual void Move(const FVector& normDir, float deltaTime) override;
+	virtual void MoveInstant(const FVector& dir, float value) override;
 	/// <summary>
 	/// Stops all the movement immediatly
 	/// </summary>
@@ -395,20 +386,9 @@ public:
 	}
 	virtual UMotionControllerComponent* GetMotionController(bool right) const override
 	{
-		if (right)
-		{
-			return RightMotionController;
-		}
-		return LeftMotionController;
+		return right ? RightMotionController : LeftMotionController;
 	}
-	virtual class UMotionControllerHitSensor* GetMotionControllerHitSensor(bool right) const override
-	{
-		if (right)
-		{
-			return RightMotionControllerHitSensor;
-		}
-		return LeftMotionControllerHitSensor;
-	}
+	UMotionControllerHitSensor* GetMotionControllerHitSensor(bool right) const override;
 	virtual class UObstacleSensor* GetObstacleSensor() const override;
 	virtual class UVelocitySensor* GetCameraVelocitySensor() const override;
 	virtual UVelocitySensor* GetMotionControllerVelocitySensor(bool right) const override;
@@ -417,12 +397,9 @@ public:
 	/// </summary>
 	/// <param name="crouchDepth">Calculated depth of the crouch. Can be used in IK Calculation</param>
 	/// <returns></returns>
-	virtual bool IsCrouching(float* crouchDepth) const;
-	virtual float GetDeadZoneRadius() const
-	{
-		return DeadZoneRadius;
-	}
-	virtual FTransform GetActorTransform() override;
+	virtual bool IsCrouching(float* crouchDepth = nullptr) const;
+	virtual float GetDeadZoneRadius() const;
+	virtual FTransform GetActorTransform() const override;
 	virtual class UCameraFadeSensor* GetCameraFadeSensor() const override;
 	bool IsClimbing() const override { return false; } //TO DO
 	virtual class UGroundHitSensor* GetGroundHitSensor() const override;
@@ -438,6 +415,7 @@ public:
 	void ApplyCameraFade(float cameraFadeOpacity);
 	bool IsJumping() const;
 	void SetNewActorTransform(const FTransform& newTransform, bool sweep, FHitResult* outHit, ETeleportType teleType) override;
+	class IVRCharacterAnimInstanceInterface* GetAnimInstanceAsInterface() const;
 #pragma endregion
 
 #pragma region IPhysicsBody
@@ -446,16 +424,17 @@ public:
 
 #pragma endregion
 
-
 private:
-	float cameraHeadDelta;//Delta between Camera Z coordinate and head bone Z coordinate. we use half of it to place Mesh correctly		
 	float InitialPlayerHeight;//Height of the player that was calculated during the first start of the game
-	UVRCharacterAnimInstance* VRCharacterAnimInstance;
-	bool initialPlayerMetricsCalculated;
-	void InitializeBodyMetrics();
+	mutable UVRCharacterAnimInstance* VRCharacterAnimInstance;
+	bool m_initAnimInstance;
+	bool IsRotatingCapsule;
+	bool m_InSimulation = false;
+	void InitializeAnimInstance();
 	UPROPERTY()
 	TArray<AActor*> m_ActorsToIgnore;
 	class UVRInteractionSubsystem* VRInteractionSubSystem;
+	FVector TargetCapsuleLoc;
 	UVRInteractionSubsystem* GetVRSubSystem();
 	void UpdateVRControllerButtonState(EVRControllerHand hand, EVRButtonType butType, bool bIsPressed);
 	void UpdadeVRControllerAxisState(EVRControllerHand hand, EVRButtonType butType, float axisValue);
@@ -463,7 +442,8 @@ private:
 	void UpdateVRControllerTouchState(EVRControllerHand hand, EVRButtonType butType, bool bIsTouched);
 	void UpdateVRAnimInstanceGripState(bool right, bool pressed);
 	void UpdateVRAnimInstanceTriggerState(bool right, bool pressed);
-	void DisablePhysicsAndCollision(UPrimitiveComponent* comp);
-	void ProcessHitTarget(UStaticMeshComponent* hitTarget, UMotionControllerHitSensor* hitSensor);
+	void UpdateTrackingSpaceOrientation(float deltaTime);
 	void OnHMDRecenterFinished();
+	FVector CurrVelocity = FVector::ZeroVector;
+	float CachedGroundHitSensor2OffsetLength = 0.f;
 };

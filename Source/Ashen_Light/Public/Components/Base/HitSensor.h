@@ -17,38 +17,52 @@ class ASHEN_LIGHT_API UHitSensor : public USensorBase
 public:
 	// Sets default values for this component's properties
 	UHitSensor(const FObjectInitializer& init);
-	FORCEINLINE FHitResult GetHit() const
+	virtual FHitResult GetHit() const
 	{
 		return Hit;
 	}
 
-	FORCEINLINE bool IsHit() const
+	virtual bool IsHit() const
 	{
 		return ObjectHit;
 	}
 
-	FORCEINLINE AActor* GetHitActor() const
+	virtual AActor* GetHitActor() const
 	{
 		return Hit.GetActor();
 	}
 
-	FORCEINLINE void SetIgnoredActors(TArray<AActor*>* ignoredActors)
+	virtual void SetIgnoredActors(TArray<AActor*>* ignoredActors)
 	{
 		ActorsToIgnore = ignoredActors;
 	}
 
-	FORCEINLINE void AddIgnoredActor(AActor* actor)
+	virtual void AddIgnoredActor(AActor* actor)
 	{
 		if (!actor || !ActorsToIgnore) return;
 		ActorsToIgnore->AddUnique(actor);
 	}
 
-	FORCEINLINE void RemoveIgnoredActor(AActor* actor)
+	virtual void RemoveIgnoredActor(AActor* actor) 
 	{
 		if (!actor || !ActorsToIgnore) return;
 		ActorsToIgnore->Remove(actor);
 	}
 
+	virtual void AddCollisionObjectType(EObjectTypeQuery obj) 
+	{
+		CollisionObjectTypes.Add(obj);
+	}
+
+	FORCEINLINE void SetSensorOffset(const FVector& offset)
+	{
+		SensorOffset = offset;
+	}
+
+	FORCEINLINE FVector GetSensorOffset() const
+	{
+		return SensorOffset;
+	}
 protected:
 	UPROPERTY(EditAnywhere, Category = "Sensor Debug")
 	FColor TraceColorStart = FColor::Green;
@@ -65,11 +79,17 @@ protected:
 	UPROPERTY(EditAnywhere, Category = "Sensor Debug")
 	float DebugSphereSegments = 8.f;
 
+	UPROPERTY(EditAnywhere, Category = "Sensor Debug")
+	float ImpactNormalArrowSize = 20.f;
+
+	UPROPERTY(EditAnywhere, Category = "Sensor Debug")
+	float ImpactNormalArrowLength = 30.f;
+
 	UPROPERTY(EditAnywhere, Category = "Sensor Config")
 	FVector SensorOffset = FVector::ZeroVector;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Sensor Config")
-	TArray<TEnumAsByte<EObjectTypeQuery>> CollisionChannels;
+	TArray<TEnumAsByte<EObjectTypeQuery>> CollisionObjectTypes;
 
 	FHitResult Hit;
 	bool ObjectHit;

@@ -18,4 +18,8 @@ public:
 	void OnStateEnter() override;
 	void OnStateTick(float DeltaTime) override;
 	void BeginPlay() override;
+protected:
+	UPROPERTY(EditAnywhere, Category = "Ground State")
+	float MaxStepHeight = 45.f;
+	float StopMovementAngleThreshold = 0.f;
 };

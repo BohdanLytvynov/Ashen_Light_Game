@@ -190,7 +190,7 @@ void UHitDetectionSensor::ConfigureCollisionQueryParams(FCollisionQueryParams& p
 
 void UHitDetectionSensor::ConfigureCollisionObjectQueryParams(FCollisionObjectQueryParams& params) const
 {
-	for (const EObjectTypeQuery ObjectType : CollisionChannels)
+	for (const EObjectTypeQuery ObjectType : CollisionObjectTypes)
 	{
 		ECollisionChannel CollisionChannel = UEngineTypes::ConvertToCollisionChannel(ObjectType);
 		if (CollisionChannel != ECC_MAX)
@@ -206,6 +206,8 @@ void UHitDetectionSensor::Debug(UWorld* w, const FVector& start, const FVector& 
 	if (hit)
 	{
 		DrawDebugSphere(w, hitRes.ImpactPoint, traceShapeRadius, DebugSphereSegments, TraceHitColor, false, DebugDrawTime);
+		const FVector start = hitRes.ImpactNormal;
+		DrawDebugDirectionalArrow(w, start, start + ImpactNormalArrowLength * start, ImpactNormalArrowSize, FColor::Blue, false, DebugDrawTime);
 	}
 	DrawDebugSphere(w, start, traceShapeRadius, DebugSphereSegments, TraceColorStart, false, DebugDrawTime);
 	DrawDebugSphere(w, end, traceShapeRadius, DebugSphereSegments, TraceColorEnd, false, DebugDrawTime);
@@ -298,8 +300,9 @@ IPhysicsBody* UHitDetectionSensor::GetPhysicsBody()
 {
 	if (!m_physicsBody)
 	{
-		if (!Owner) return m_physicsBody;
-		m_physicsBody = Cast<IPhysicsBody>(Owner);
+		AActor* owner = GetAttachmentRootActor();
+		if (!owner) return m_physicsBody;
+		m_physicsBody = Cast<IPhysicsBody>(owner);
 	}
 
 	return m_physicsBody;

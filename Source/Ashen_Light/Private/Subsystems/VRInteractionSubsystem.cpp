@@ -3,6 +3,10 @@
 
 #include "Subsystems/VRInteractionSubsystem.h"
 #include "Components/VRCharacter/Sensors/MotionControllerHitSensor.h"
+#include "Animations/VRCharacterAnimInstance.h"
+#include "Interfaces/VRCharacterInterface.h"
+#include "Interfaces/Animations/IVRCharacterAnimInstance.h"
+#include "MotionControllerComponent.h"
 
 void UVRInteractionSubsystem::ProcessMotionControllerHitSensor(UMotionControllerHitSensor* sensor, EVRControllerHand hand, APawn* owner)
 {
@@ -12,10 +16,8 @@ void UVRInteractionSubsystem::ProcessMotionControllerHitSensor(UMotionController
     if (!actor) return;
     if (!actor->Implements<UInteractable>()) return;
     //case when Item implements IInteractable
-    USceneComponent* trackingComp = sensor->GetTrackingComponent();
-    if (!trackingComp) return;
     //Inform Item that it was hovered
-    IInteractable::Execute_OnHoverCmd(actor, trackingComp, hand, owner);
+    IInteractable::Execute_OnHoverCmd(actor, hand, owner);
 }
 
 void UVRInteractionSubsystem::RegisterPawn(APawn* pawn)
@@ -66,6 +68,16 @@ void UVRInteractionSubsystem::UpdatePlayerAxisState(APawn* PlayerPawn, EVRContro
         {
             HandState.GripAxis = AxisValue;
             HandState.bGripPressed = (AxisValue >= 0.7f);
+        }
+        else if (Button == EVRButtonType::Primary)
+        {
+            HandState.PrimaryButtonAxis = AxisValue;
+            HandState.bPrimaryButtonPressed = (AxisValue >= 0.7f);
+        }
+        else if (Button == EVRButtonType::Secondary)
+        {
+            HandState.SecondaryButtonAxis = AxisValue;
+            HandState.bSecondaryButtonPressed = (AxisValue >= 0.7f);
         }
     }
 }
@@ -153,4 +165,39 @@ void UVRInteractionSubsystem::GetVRControllerButtonsState(APawn* PlayerPawn, EVR
         outControllerButtonState = PlayerState->GetHandState(Hand);
     }
 }
+
+void UVRInteractionSubsystem::UpdateVRAnimInstanceState(APawn* PlayerPawn, EVRControllerHand Hand, EVRButtonType Button, bool bIsPressed)
+{
+    if (!PlayerPawn || Hand == EVRControllerHand::None) return;
+    IVRCharacterInterface* i = Cast<IVRCharacterInterface>(PlayerPawn);
+    IVRCharacterAnimInstanceInterface* charInst = i->GetAnimInstanceAsInterface();
+    if (!charInst) return;
+    switch (Hand)
+    {
+    case EVRControllerHand::Left:
+        if (Button == EVRButtonType::Grip)
+        {
+            charInst->SetGripState(false, bIsPressed);
+        }
+        else if (Button == EVRButtonType::Trigger)
+        {
+            charInst->SetTriggerState(false, bIsPressed);
+        }
+        break;
+    case EVRControllerHand::Right:
+        if (Button == EVRButtonType::Grip)
+        {
+            charInst->SetGripState(true, bIsPressed);
+        }
+        else if (Button == EVRButtonType::Trigger)
+        {
+            charInst->SetTriggerState(true, bIsPressed);
+        }
+        break;
+    }
+}
+
+
+
+
 

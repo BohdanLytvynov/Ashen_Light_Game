@@ -8,25 +8,57 @@
 #include "Components/Base/StateManagerComponent.h"
 #include "Components/VRCharacter/Sensors/GroundHitSensor.h"
 #include "Components/Base/VelocitySensor.h"
-#include "Components/VRCharacter/Sensors/ObstacleSensor.h"
 #include "Components/VRCharacter/Sensors/CameraFadeSensor.h"
 #include "Enums.h"
+#include "Constants.h"
+#include "Utilities/Math/MathUtility.h"
+
+#include "DrawDebugHelpers.h"
+#include "Debug/DebugHelper.h"
 
 UTrackingSpaceMovementComponent::UTrackingSpaceMovementComponent(const FObjectInitializer& init) : Super(init)
 {
 
 }
 
-void UTrackingSpaceMovementComponent::OnStateTick(float DeltaTime)
+void UTrackingSpaceMovementComponent::OnStateEnter()
 {
-	Super::HandleJump();
-	HandleMovement(DeltaTime);
+	UStateManagerComponent* stateMan = GetStateManager();
+	if (!stateMan) return;
+	TryGetGlobalBlackBoardValue(stateMan, Constants::LocomotionState::MaxStepHeight, MaxStepHeight);
 }
 
-void UTrackingSpaceMovementComponent::HandleMovement(float DeltaTime)
+void UTrackingSpaceMovementComponent::OnStateTick(float DeltaTime)
 {
-	IVRCharacterInterface* vrChar = GetContext();
+	IVRCharacterInterface* inter = GetContext();
+	UStateManagerComponent* stateMan = GetStateManager();
+	if (!inter || !stateMan) return;
+	Super::HandleJump(inter);
+	if (!CheckTrackingSpaceMovement(stateMan, inter))
+	{
+		stateMan->SwitchState(ELocomotionSpace::ELS_Physical);
+		return;
+	}
+	HandleMovement(inter, DeltaTime);
+}
+
+void UTrackingSpaceMovementComponent::BeginPlay()
+{
+	UStateManagerComponent* stateMan = GetStateManager();
+	if (!stateMan) return;
+	UStateBlackboard* local = stateMan->GetBlackboard();
+	if (!local) return;
+	local->SetValue<bool>(Constants::LocomotionState::EnableMoveTrigger, EnableMoveTrigger);
+	local->SetEnumValue(Constants::LocomotionState::MoveTriggerHand, MoveVRHand);
+	local->SetEnumValue(Constants::LocomotionState::MoveTriggerButton, MoveVRButton);
+	local->SetValue(Constants::LocomotionState::StopMovementAngleThreshold, StopMovementAngleThreshold);
+}
+
+void UTrackingSpaceMovementComponent::HandleMovement(IVRCharacterInterface* vrChar, float DeltaTime)
+{
 	if (!vrChar) return;
+	UStateManagerComponent* stateMan = GetStateManager();
+	if (!stateMan) return;
 	UCameraComponent* camera = vrChar->GetVRCamera();
 	if (!camera) return;
 	UGroundHitSensor* groundHitSensor = vrChar->GetGroundHitSensor();
@@ -46,23 +78,26 @@ void UTrackingSpaceMovementComponent::HandleMovement(float DeltaTime)
 		FTransform actorWorld = vrChar->GetActorTransform();
 		//Transform HMD location in the Track Space to Unreal Engine World Space
 		FVector WorldDirVector = actorWorld.TransformVectorNoScale(CameraInTrackSpace2D);
+		//Chaeck the Step Height, if it is greater then MaxSepHeight Stop movement
+		if (vrChar->GetCurrentStepHeight() >= MaxStepHeight)
+		{
+			WorldDirVector = FVector::ZeroVector;
+			stateMan->SwitchState(ELocomotionSpace::ELS_Physical);
+			return;
+		}
 		FHitResult hit;
 		if (CheckObstacles(vrChar, hit))//We hit obstacle
-		{		
+		{
 			//Normal that is perpendicular to the Mesh Face
 			FVector ImpactNormal = hit.ImpactNormal;
 			FVector MovementDir = WorldDirVector.GetSafeNormal();
 
-			// 1. Check hit angle (Scalar Project movement dir on the Impact normal)
-			//  < 0  : Move in the obstacle direction
-			// -1.0f : Perpendicular Hit to the wall
-			//  0.0f : Sliding across the wall
-			float Dot = FVector::DotProduct(MovementDir, ImpactNormal);
-			//Calculate degrees to dot product dp = Cos(degr) 
-			float DotThreshold = -FMath::Cos(FMath::DegreesToRadians(StopMovementAngleThreshold));
-			if (Dot <= DotThreshold)
+			float angle = GetAngleInDeg(MovementDir, -ImpactNormal);
+			if (angle <= StopMovementAngleThreshold)
 			{
 				WorldDirVector = FVector::ZeroVector;//Stop Movement
+				stateMan->SwitchState(ELocomotionSpace::ELS_Physical);
+				return;
 			}
 			else
 			{
@@ -72,10 +107,11 @@ void UTrackingSpaceMovementComponent::HandleMovement(float DeltaTime)
 				if (CheckObstaclesInDirection(vrChar, WorldDirVector, secondHit))
 				{
 					WorldDirVector = FVector::ZeroVector;
+					stateMan->SwitchState(ELocomotionSpace::ELS_Physical);
+					return;
 				}
 			}
 		}
-
 		if (!WorldDirVector.IsNearlyZero())
 		{
 			if (IsSwiningArms(vrChar))//Run
@@ -89,12 +125,12 @@ void UTrackingSpaceMovementComponent::HandleMovement(float DeltaTime)
 			//Modify direction vector to slide across the floor normals
 			FVector SlopeAdjustedWorldDirVector = AdjustInputForSlope(vrChar, WorldDirVector);
 			//Call movement via UPawnFloatingMovement
-			vrChar->Move(SlopeAdjustedWorldDirVector.GetSafeNormal(), 1.f);
+			vrChar->Move(SlopeAdjustedWorldDirVector.GetSafeNormal(), DeltaTime);
 		}
-		else
-		{
-			GetStateManager()->SwitchState((uint8)ELocomotionSpace::ELS_Physical);
-		}
+	}
+	else
+	{
+		vrChar->StopMovement();
 	}
 }
 
@@ -110,26 +146,6 @@ bool UTrackingSpaceMovementComponent::IsSwiningArms(IVRCharacterInterface* vrCha
 	return rightContrVelocity > SwiningThreshold * SwiningThreshold && leftContrVelocity > SwiningThreshold * SwiningThreshold;
 }
 
-bool UTrackingSpaceMovementComponent::CheckObstacles(IVRCharacterInterface* vrChar, FHitResult& outRes)
-{
-	if (!vrChar) return false;
-	UObstacleSensor* sensor = vrChar->GetObstacleSensor();
-	if (!sensor) return false;
-	outRes = sensor->GetHit();
-	return sensor->IsHit();
-}
-
-bool UTrackingSpaceMovementComponent::CheckObstaclesInDirection(IVRCharacterInterface* vrChar, FVector normDir, FHitResult& outRes)
-{
-	if (!vrChar) return false;
-	UObstacleSensor* sensor = vrChar->GetObstacleSensor();
-	if (!sensor) return false;
-	sensor->SetScanDirection(normDir);
-	sensor->DoScan(1.f);
-	outRes = sensor->GetHit();
-	return sensor->IsHit();
-}
-
 FVector UTrackingSpaceMovementComponent::AdjustInputForSlope(IVRCharacterInterface* vrChar, const FVector& input)
 {
 	if (!vrChar) return input;
@@ -137,4 +153,28 @@ FVector UTrackingSpaceMovementComponent::AdjustInputForSlope(IVRCharacterInterfa
 	if (!groundHitSensor) return input;
 	if (!groundHitSensor->IsHit()) return input;
 	return FVector::VectorPlaneProject(input, groundHitSensor->GetHit().ImpactNormal).GetSafeNormal() * input.Size();
+}
+
+bool UTrackingSpaceMovementComponent::RecalibrateTrackingSpaceOrient(IVRCharacterInterface* vrChar, float deltaTime)
+{
+	if (!vrChar || !EnableTrackingSpaceOrientationAdjustment) return true;
+	UCapsuleComponent* caps = vrChar->GetCapsuleComponent();
+	if (!caps) return true;	
+	const FVector capsForward = caps->GetForwardVector();
+	const FVector actorForward = vrChar->GetUnitAxisVector(EAxis::X);
+	const FVector capsUp = caps->GetUpVector();
+	const float angle = FMathUtility::GetAngleBetweenVectorsDeg(capsForward, actorForward, capsUp);
+
+	FDebugHelper::DrawDebugMessage(12, 1, FColor::Green, FString::Printf(TEXT("Angle: %f"), angle));
+
+	if (FMath::Abs(angle) > MinTrackSpaceRotThreshold)
+	{
+		UCameraComponent* cam = vrChar->GetVRCamera();
+		if (!cam) return true;
+		const FVector camLoc = cam->GetComponentLocation();
+		const FVector actorLoc = vrChar->GetActorTransform().GetLocation();
+		return false;
+	}
+
+	return true;
 }

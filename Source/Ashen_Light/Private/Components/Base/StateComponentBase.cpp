@@ -3,6 +3,7 @@
 
 #include "Components/Base/StateComponentBase.h"
 #include "Components/Base/StateManagerComponent.h"
+#include "Subsystems/VRInteractionSubsystem.h"
 
 // Sets default values for this component's properties
 UStateComponentBase::UStateComponentBase(const FObjectInitializer& init) : Super(init)
@@ -22,6 +23,18 @@ void UStateComponentBase::InitializeState(uint8 stateEnum, IStateDriven* stateDr
 UStateManagerComponent* UStateComponentBase::GetStateManager() const
 {
 	return m_StateManagerComponent;
+}
+
+UVRInteractionSubsystem* UStateComponentBase::GetVRInterSubsystem() const
+{
+	if (!m_VRSub)
+	{
+		if (UWorld* w = GetWorld())
+		{
+			m_VRSub = w->GetSubsystem<UVRInteractionSubsystem>();
+		}
+	}
+	return m_VRSub;
 }
 
 

@@ -8,7 +8,8 @@
 #include "DrawDebugHelpers.h"
 #include "Components/CapsuleComponent.h"
 #include "Utilities/Sensors/SensorTraceUtility.h"
-#include <Components/Base/HitSensor.h>
+#include "Components/Base/HitSensor.h"
+#include "Macro.h"
 
 
 UVRCharacterAnimInstance::UVRCharacterAnimInstance(const FObjectInitializer& init) : Super(init)
@@ -33,7 +34,6 @@ void UVRCharacterAnimInstance::Initialize()
 		CameraComponent = Self->GetVRCamera();
 		RightController = Self->GetMotionController(true);
 		LeftController = Self->GetMotionController(false);
-		SkeletalMesh->HideBoneByName(HeadName, EPhysBodyOp::PBO_None);
 		m_Initialized = true;
 		return;
 	}
@@ -45,6 +45,30 @@ bool UVRCharacterAnimInstance::IsGrounded() const
 	return Self->IsGrounded();
 }
 
+float UVRCharacterAnimInstance::GetProjAngleInRad(const FVector& v1, const FVector& v2, const FVector& n,
+	bool debug, const FVector& debugLocation) const
+{
+	const FVector v1Prj = FVector::VectorPlaneProject(v1, n).GetSafeNormal();
+	const FVector v2Prj = FVector::VectorPlaneProject(v2, n).GetSafeNormal();
+	//Get an angle in radians
+	float Dot = FVector::DotProduct(v1Prj, v2Prj);
+	Dot = FMath::Clamp(Dot, -1.0f, 1.0f);
+	float AngleRad = FMath::Acos(Dot);
+	//Cross product to determine rotation direction
+	const FVector Cross = FVector::CrossProduct(v1Prj, v2Prj);
+	if (FVector::DotProduct(Cross, n) < 0.0f)
+	{
+		AngleRad = -AngleRad;
+	}
+	if (debug)
+	{
+		UWorld* w = this->GetWorld();
+		DrawDebugDirectionalArrow(w, debugLocation, debugLocation + v1Prj * 40.f, 20.f, FColor::Red);
+		DrawDebugDirectionalArrow(w, debugLocation, debugLocation + v2Prj * 40.f, 20.f, FColor::Green);
+	}
+	return AngleRad;
+}
+
 bool UVRCharacterAnimInstance::IsInGameWorld()
 {
 	UWorld* world = GetWorld();
@@ -54,7 +78,7 @@ bool UVRCharacterAnimInstance::IsInGameWorld()
 void UVRCharacterAnimInstance::GetCameraIKPositionForPreview()
 {	
 	FTransform headTransform = GetBoneTransform(HeadName);
-	CameraIKTransform.SetRotation(headTransform.GetRotation());
+	CameraIKTransform.SetRotation(FQuat(FVector(0.f, 1.f, 0.f), -90.f * (PI / 180.f)));
 	CameraIKTransform.SetLocation(headTransform.GetLocation() + PreviewVRCameraLocation);
 	CameraIKTransform.SetScale3D(FVector::OneVector);
 }
@@ -77,16 +101,51 @@ void UVRCharacterAnimInstance::GetRightMotionControllerPositionForPreview()
 
 FTransform UVRCharacterAnimInstance::GetBoneTransform(FName boneName)
 {
-	if (!SkeletalMesh) return FTransform::Identity;
+	if (!SkeletalMesh || boneName.IsNone() || !SkeletalMesh->DoesSocketExist(boneName)) return FTransform::Identity;
 	//Socket == bone
 	return SkeletalMesh->GetSocketTransform(boneName, ERelativeTransformSpace::RTS_Component);
 }
 
 FTransform UVRCharacterAnimInstance::GetBoneTransform(FName boneName, ERelativeTransformSpace space)
 {
-	if (!SkeletalMesh) return FTransform::Identity;
+	if (!SkeletalMesh || boneName.IsNone() || !SkeletalMesh->DoesSocketExist(boneName)) return FTransform::Identity;
 	//Socket == bone
 	return SkeletalMesh->GetSocketTransform(boneName, space);
+}
+
+void UVRCharacterAnimInstance::UpdateControllerStates()
+{
+	if (bIsRightTriggerPressed)
+	{
+		RightMotionControllerAnimState = EVRControllerState::VRCS_Triggering;
+		RightHandParam = 1.f;
+	}
+	else if (bIsRightGripPressed)
+	{
+		RightMotionControllerAnimState = EVRControllerState::VRCS_Grabbing;
+		RightHandParam = 0.5f;
+	}
+	else
+	{
+		RightMotionControllerAnimState = EVRControllerState::VRCS_Neutral;
+		RightHandParam = 0.f;
+	}
+	
+	if (bIsLeftTriggerPressed)
+	{
+		LeftMotionControllerAnimState = EVRControllerState::VRCS_Triggering;
+		LeftHandParam = 1.f;
+	}
+	else if (bIsLeftGripPressed)
+	{
+		LeftMotionControllerAnimState = EVRControllerState::VRCS_Grabbing;
+		LeftHandParam = 0.5f;
+	}
+	else
+	{
+		LeftMotionControllerAnimState = EVRControllerState::VRCS_Neutral;
+		LeftHandParam = 0.f;
+	}
 }
 
 void UVRCharacterAnimInstance::CalculateUniversalScaleFactor(float cameraLocation)
@@ -99,7 +158,7 @@ void UVRCharacterAnimInstance::CalculateUniversalScaleFactor(float cameraLocatio
 	if (HeadIndex == INDEX_NONE) return;
 	FTransform RefHeadTransform = FTransform::Identity;
 	int32 CurrBoneIndex = HeadIndex;
-	//Head bone is located within the hierarchy of the bones. 
+	//Head bone is located within the hierarchy of the bones.
 	// We need to go from current bone to its root bone and multiply Transformation Matrices
 	const FTransformArrayA2 trArray = RefSkeleton.GetRefBonePose();
 	while (CurrBoneIndex != INDEX_NONE)
@@ -111,10 +170,9 @@ void UVRCharacterAnimInstance::CalculateUniversalScaleFactor(float cameraLocatio
 	//Transform of the bone relative to the root bone of the Skeletal mesh
 	float BaseHeadZ = RefHeadTransform.GetLocation().Z;
 	if (FMath::IsNearlyZero(BaseHeadZ)) return;
-	//Send delta (|headBone - CameraPosition|) to Pawn to adjust mesh in Z coord
-	CameraHeadDelta = FMath::Abs(cameraLocation - BaseHeadZ);
-	Self->UpdateCameraHeadDelta(CameraHeadDelta);
 	UniversalScaleFactor = cameraLocation / BaseHeadZ;//Scale factor
+	//Difference between the base head bone Z and Camera Z
+	CameraHeadDelta = cameraLocation - BaseHeadZ;
 	//As we change scale factor we need to recalculate distances for IK
 	CalculateIKDistances();
 }
@@ -163,8 +221,7 @@ void UVRCharacterAnimInstance::CalculateCrouching(float DeltaTime)
 {
 	if (!Self) return;
 	float depth = 0.f;
-	bool crouching = Self->IsCrouching(&depth);
-	float newCrouching = crouching == true ? 1.f : 0.f;
+	bool crouching = Self->IsCrouching(&depth);	
 
 	if (crouching)
 	{
@@ -173,7 +230,7 @@ void UVRCharacterAnimInstance::CalculateCrouching(float DeltaTime)
 	}
 	else
 	{
-		CrouchDepth = CameraHeadDelta;
+		CrouchDepth = 0.f;
 		UseHeadIK = FMath::FInterpTo(UseHeadIK, 1.f, DeltaTime, HeadIKInterpolationConstant);
 	}
 }
@@ -185,7 +242,7 @@ void UVRCharacterAnimInstance::CalculateIKDistances()
 	FVector elbowPos = SkeletalMesh->GetSocketTransform(RightLowerArmSocketName, ERelativeTransformSpace::RTS_Component).GetLocation();
 	FVector wristPos = SkeletalMesh->GetSocketTransform(RightHandSocketName, ERelativeTransformSpace::RTS_Component).GetLocation();
 	FVector midStart = SkeletalMesh->GetSocketTransform(LeftMiddleSocketName, ERelativeTransformSpace::RTS_Component).GetLocation();
-	FVector midEnd = SkeletalMesh->GetSocketTransform(LeftMiddleEndSocket, ERelativeTransformSpace::RTS_Component).GetLocation();
+	FVector midEnd = SkeletalMesh->GetSocketTransform(LeftThirdDistalSocketName, ERelativeTransformSpace::RTS_Component).GetLocation();
 	lowerArmLength = FVector::Distance(shoulderPos, elbowPos);
 	handLength = FVector::Distance(elbowPos, wristPos);
 	elbowJointTargetDistance = (lowerArmLength + handLength) * 0.5f;
@@ -306,7 +363,10 @@ void UVRCharacterAnimInstance::CalculateFootIKEffector(AActor* currentActor, boo
 		queryParams.AddIgnoredActor(obstacle);
 	}
 	queryParams.AddIgnoredActor(currentActor);
-	bool gHit = w->LineTraceSingleByChannel(outHit, start, end, ECollisionChannel::ECC_WorldStatic, queryParams);
+	FCollisionObjectQueryParams queryObjParams;
+	queryObjParams.AddObjectTypesToQuery(ECC_WorldStatic);
+	queryObjParams.AddObjectTypesToQuery(ECC_WorldDynamic);
+	bool gHit = w->LineTraceSingleByObjectType(outHit, start, end, queryObjParams, queryParams);
 	FVector TargetEffector = FVector::ZeroVector;
 	if (gHit && outHit.bBlockingHit)
 	{
@@ -435,9 +495,13 @@ void UVRCharacterAnimInstance::CalculateLegIkEnable(float DeltaTime)
 	{
 		LegIkEnable = FMath::FInterpTo(LegIkEnable, 0.f, DeltaTime, LegIKInterpolationConstant);
 	}
-	else
+	else if(isGrounded && Self->IsCrouching())
 	{
 		LegIkEnable = FMath::FInterpTo(LegIkEnable, 1.f, DeltaTime, LegIKInterpolationConstant);
+	}
+	else
+	{
+		LegIkEnable = FMath::FInterpTo(LegIkEnable, 0.f, DeltaTime, LegIKInterpolationConstant);
 	}
 }
 
@@ -463,10 +527,20 @@ void UVRCharacterAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 		//We are in real game World. We need real velocity and real IK Effectors Positions from devices
 		//Don't compute the FTransforms of Bones and Sockets here use Pawn Tick for that
 		GetGroundVelocity();
-		GetCameraIKTransform();
+		GetCameraIKTransform(DeltaSeconds);
+		HandleJumpAnim();
 		CalculateCrouching(DeltaSeconds);
 		CalculateLegIkEnable(DeltaSeconds);
 		CalculateLayerBlendForLegs(DeltaSeconds);
+		CalculateFootIKEffectors(Self, DeltaSeconds);
+		CalculateSpineRotation(DeltaSeconds);
+		CalculateMotionControllerTransform(RightController, true, DeltaSeconds);
+		CalculateMotionControllerTransform(LeftController, false, DeltaSeconds);
+		DrawDebugHandSockets();
+		//Use only for debug
+		DrawHandTraces();
+		//Calculate hand fingers effectors positions
+		CalculateHandFingersPositions();
 	}
 }
 
@@ -488,16 +562,158 @@ void UVRCharacterAnimInstance::NativePostEvaluateAnimation()
 	}
 }
 
-void UVRCharacterAnimInstance::GetCameraIKTransform()
+void UVRCharacterAnimInstance::GetCameraIKTransform(float deltaTime)
 {
 	if (!SkeletalMesh || !CameraComponent) return;
+	//Get Global Mesh Transform
 	const FTransform MeshTransform = SkeletalMesh->GetComponentTransform();
+	//Get Global VR Camera Transform
 	const FTransform HMDTransform = CameraComponent->GetComponentTransform();
+	//Suppose that the origin of the mesh is the origin of the coordinate system where Camera is located
 	FTransform RelativeHMD = HMDTransform.GetRelativeTransform(MeshTransform);
+	//Location of the camera relative to the mesh origin
 	FVector NeckLocation = RelativeHMD.GetLocation();
+	//Adjust Offsets according to US
+	float adjEyeZOffset = EyeZOffset;
+	if (CameraHeadDelta < 0)
+	{
+		adjEyeZOffset = EyeZOffset * -1.f;
+	}	
+	//Apply adjustments
+	NeckLocation.Y -= EyeYOffset;
+	NeckLocation.Z -= adjEyeZOffset;
+	//Set location of the Transform
 	CameraIKTransform.SetLocation(NeckLocation);
-	CameraIKTransform.SetRotation(FQuat::Identity);
+	// Get Euler Angles:
+	FVector e = RelativeHMD.GetRotation().Euler();
+	float clampedPitch = FMath::Clamp(e.Y, -MaxHeadPitchDownDeg, MaxHeadPitchUpDeg);
+	if (e.Y >= -MaxHeadPitchDownDeg && e.Y < MaxHeadPitchUpDeg)
+	{
+		UseHeadRotation = FMath::FInterpTo(UseHeadRotation, 1.f, deltaTime, HeadIKInterpolationConstant);
+		UseHeadIK = FMath::FInterpTo(UseHeadRotation, 1.f, deltaTime, HeadIKInterpolationConstant);;
+	}
+	else
+	{
+		UseHeadIK = FMath::FInterpTo(UseHeadRotation, 0.f, deltaTime, HeadIKInterpolationConstant);;
+		UseHeadRotation = FMath::FInterpTo(UseHeadRotation, 0.f, deltaTime, HeadIKInterpolationConstant);;
+	}
+	// Degrees to Radians
+	float pitchRad = FMath::DegreesToRadians(clampedPitch);
+	float yawRad = FMath::DegreesToRadians(e.Z);
+	// Pure rotation quats for Z and then Y rotation
+	const FQuat YawQuat(RelativeHMD.GetUnitAxis(EAxis::Z), yawRad);
+	const FQuat PitchQuat(RelativeHMD.GetUnitAxis(EAxis::Y), -pitchRad);
+	// Skeleton fixes
+	const FQuat FixupY(FVector(0.f, 1.f, 0.f), FMath::DegreesToRadians(-90.f));
+	const FQuat FixupX(FVector(1.f, 0.f, 0.f), FMath::DegreesToRadians(-90.f));
+	// Building final Quat
+	FQuat FinalHeadQuat = YawQuat * PitchQuat * FixupY * FixupX;
+	CameraIKTransform.SetRotation(FinalHeadQuat);
 	CameraIKTransform.SetScale3D(FVector::OneVector);
+}
+
+void UVRCharacterAnimInstance::CalculateTracePath()
+{
+	CalculateHandTracePath(true);
+	CalculateHandTracePath(false);
+}
+
+void UVRCharacterAnimInstance::BuildHandTraceDictionaries()
+{
+	m_LeftHandTracePoints.Add(k1);
+	m_LeftHandTracePoints.Add(k2);
+	m_LeftHandTracePoints.Add(k3);
+	m_LeftHandTracePoints.Add(k4);
+	m_LeftHandTracePoints.Add(k5);
+
+	m_RightHandTracePoints.Add(k1);
+	m_RightHandTracePoints.Add(k2);
+	m_RightHandTracePoints.Add(k3);
+	m_RightHandTracePoints.Add(k4);
+	m_RightHandTracePoints.Add(k5);
+
+	m_LeftHandEffectorPositionsInHandSpace.Add(k1);
+	m_LeftHandEffectorPositionsInHandSpace.Add(k2);
+	m_LeftHandEffectorPositionsInHandSpace.Add(k3);
+	m_LeftHandEffectorPositionsInHandSpace.Add(k4);
+	m_LeftHandEffectorPositionsInHandSpace.Add(k5);
+
+	m_RightHandEffectorPositionsInHandSpace.Add(k1);
+	m_RightHandEffectorPositionsInHandSpace.Add(k2);
+	m_RightHandEffectorPositionsInHandSpace.Add(k3);
+	m_RightHandEffectorPositionsInHandSpace.Add(k4);
+	m_RightHandEffectorPositionsInHandSpace.Add(k5);
+	
+	LeftHandEffectorPositions.Add(k1);
+	LeftHandEffectorPositions.Add(k2);
+	LeftHandEffectorPositions.Add(k3);
+	LeftHandEffectorPositions.Add(k4);
+	LeftHandEffectorPositions.Add(k5);
+	
+	RightHandEffectorPositions.Add(k1);
+	RightHandEffectorPositions.Add(k2);
+	RightHandEffectorPositions.Add(k3);
+	RightHandEffectorPositions.Add(k4);
+	RightHandEffectorPositions.Add(k5);
+}
+
+void UVRCharacterAnimInstance::DrawHandTraces()
+{
+	if (!DebugHandTraces) return;
+	if (!SkeletalMesh) return;
+	//Left hand
+	FTransform handTransform = SkeletalMesh->GetSocketTransform(LeftHandSocketName);	
+	UWorld* w = GetWorld();
+	if (!w) return;
+	for (const auto& kv : m_LeftHandTracePoints)//O(N^2)
+	{
+		for (const FVector v : m_LeftHandTracePoints[kv.Key])
+		{
+			DrawDebugSphere(w, handTransform.TransformPosition(v), DebugSphereRadius, 6, FColor::Green);
+		}
+	}
+	//Right hand
+	handTransform = SkeletalMesh->GetSocketTransform(RightHandSocketName);
+	
+	for (const auto& kv : m_RightHandTracePoints)//O(N^2)
+	{
+		for (const FVector v : m_RightHandTracePoints[kv.Key])
+		{
+			DrawDebugSphere(w, handTransform.TransformPosition(v), DebugSphereRadius, 6, FColor::Green);
+		}
+	}
+}
+
+void UVRCharacterAnimInstance::CalculateStepsForTracePathes()
+{
+	if (LeftHandTracePointAmount > 0)
+	{
+		m_LeftHandTraceStep = 0.5f / (float)LeftHandTracePointAmount;
+	}
+	if (RightHandTracePointAmount > 0)
+	{
+		m_RightHandTraceStep = 0.5f / (float)RightHandTracePointAmount;
+	}
+}
+
+void UVRCharacterAnimInstance::SetInterpTimeForTracePathCalculations()
+{
+	m_RightHandAnimInterpTime = GetBlendSpaceInterpTime(true);
+	m_LeftHandAnimInterpTime = GetBlendSpaceInterpTime(false);
+	SetBlendSpaceInterpTime(true, 0.f);
+	SetBlendSpaceInterpTime(false, 0.f);
+}
+
+void UVRCharacterAnimInstance::CalculateHandFingersPositions()
+{
+	if (bIsRightGripPressed && EnableRightHandGrabAdjustment == True)
+	{
+		CalculateHandFingerPosition(true);
+	}
+	else if (bIsLeftGripPressed && EnableLeftHandGrabAdjustment == True)
+	{
+		CalculateHandFingerPosition(false);
+	}
 }
 
 void UVRCharacterAnimInstance::GetGroundVelocity()
@@ -576,7 +792,7 @@ void UVRCharacterAnimInstance::CalculateDefaultMotionControllerIKTransform(
 	//Get World Mesh Transform
 	const FTransform MeshTransform = SkeletalMesh->GetComponentTransform();
 	//Calculate final world location of the hand
-	FVector finalWorldLocation = comp->GetComponentLocation() + pushOutOffset;	
+	FVector finalWorldLocation = comp->GetComponentLocation() + pushOutOffset;
 	//Get current world rotation of the motion controller as a Q
 	FQuat worldRotation = comp->GetComponentTransform().GetRotation();
 	//Get default rotation offset for each Motion Controller
@@ -587,4 +803,148 @@ void UVRCharacterAnimInstance::CalculateDefaultMotionControllerIKTransform(
 	FTransform worldTransform(baseHandWorldRotation, finalWorldLocation, FVector::OneVector);
 	//Convert transform to the Skeletal Mesh origin
 	mcTransform = worldTransform.GetRelativeTransform(MeshTransform);
+}
+
+void UVRCharacterAnimInstance::HandleJumpAnim()
+{
+	if (!Self) return;
+	if (Self->IsJumping())
+	{
+		UseHeadIK = 0.f;
+	}
+	else
+	{
+		UseHeadIK = 1.f;
+	}
+}
+
+void UVRCharacterAnimInstance::CalculateHandTracePath(bool right)
+{
+	if (!SkeletalMesh) return;
+	bool& handTracePathCalculated = right ? m_RightHandTracePathCalculated : m_LeftHandTracePathCalculated;
+	if (handTracePathCalculated) return;
+	const float step =  right ? m_RightHandTraceStep : m_LeftHandTraceStep;
+
+	const FName I = right ? RightFirstDistalSocketName : LeftFirstDistalSocketName;
+	const FName II = right ? RightSecondtDistalSocketName : LeftSecondDistalSocketName;
+	const FName III = right ? RightThirdDistalSocketName : LeftThirdDistalSocketName;
+	const FName IV = right ? RightFourthDistalSocketName : LeftFourthDistalSocketName;
+	const FName V = right ? RightFifthDistalSocketName : LeftFifthDistalSocketName;
+	
+	const FName handSocket = right ? RightHandSocketName : LeftHandSocketName;
+	TMap<FName, TArray<FVector>>& map = right ? m_RightHandTracePoints : m_LeftHandTracePoints;
+	const FTransform handSocketW = SkeletalMesh->GetSocketTransform(handSocket);
+	//Get socket location in a world space distal
+	const FVector IWpos = SkeletalMesh->GetSocketLocation(I);
+	const FVector IIWpos = SkeletalMesh->GetSocketLocation(II);
+	const FVector IIIWpos = SkeletalMesh->GetSocketLocation(III);
+	const FVector IVWpos = SkeletalMesh->GetSocketLocation(IV);
+	const FVector VWpos = SkeletalMesh->GetSocketLocation(V);
+
+	map[k1].AddUnique(handSocketW.InverseTransformPosition(IWpos));
+	map[k2].AddUnique(handSocketW.InverseTransformPosition(IIWpos));
+	map[k3].AddUnique(handSocketW.InverseTransformPosition(IIIWpos));
+	map[k4].AddUnique(handSocketW.InverseTransformPosition(IVWpos));
+	map[k5].AddUnique(handSocketW.InverseTransformPosition(VWpos));
+
+	float& handParam = right ? RightHandParam : LeftHandParam;
+	handParam += step;
+	if (handParam > 0.5f)
+	{
+		SetBlendSpaceInterpTime(true, m_RightHandAnimInterpTime);
+		SetBlendSpaceInterpTime(false, m_LeftHandAnimInterpTime);
+		handTracePathCalculated = true;
+		handParam = 0.f;
+	}	
+}
+
+float UVRCharacterAnimInstance::GetBlendSpaceInterpTime(bool right) const
+{
+	const UBlendSpaceBase* bs = right ? RightHandAnimBlendSpace : LeftHandAnimBlendSpace;
+	if (!bs) return 0.f;
+	return bs->InterpolationParam[0].InterpolationTime;
+}
+
+void UVRCharacterAnimInstance::SetBlendSpaceInterpTime(bool right, float interpTime)
+{
+	UBlendSpaceBase* bs = right ? RightHandAnimBlendSpace : LeftHandAnimBlendSpace;
+	if (!bs) return;
+	bs->InterpolationParam[0].InterpolationTime = interpTime;
+}
+
+void UVRCharacterAnimInstance::PerformFingerTraces(bool right)
+{
+	if (!SkeletalMesh) return;
+	const TMap<FName, TArray<FVector>>& map = right ? m_RightHandTracePoints : m_LeftHandTracePoints;
+	TMap<FName, FVector>& handEffector = right ? m_RightHandEffectorPositionsInHandSpace : m_LeftHandEffectorPositionsInHandSpace;
+	const FName handSocket = right ? RightHandSocketName : LeftHandSocketName;
+	float traceSphereRadius = right ? RightHandTraceSphereRadius : LeftHandTraceSphereRadius;
+	if (handSocket.IsNone() || !SkeletalMesh->DoesSocketExist(handSocket)) return;
+	const FTransform handW = SkeletalMesh->GetSocketTransform(handSocket);
+	UWorld* w = GetWorld();
+	if (!w) return;
+	FCollisionQueryParams colQueryParams;
+	colQueryParams.bTraceComplex = true;
+	FCollisionObjectQueryParams colObjQueryParams;
+	FCollisionShape shape;
+	colObjQueryParams.AddObjectTypesToQuery(FingerPosAdjustment);
+	shape.SetSphere(traceSphereRadius);
+	bool hit = false;
+	for (const auto& kv : map)
+	{
+		for (int i = 0; i < kv.Value.Num() - 1; ++i)
+		{
+			//Transform position to world space
+			FVector start = handW.TransformPosition(kv.Value[i]);
+			FVector end = handW.TransformPosition(kv.Value[i + 1]);
+			FHitResult hitRes;
+			hit = w->SweepSingleByObjectType(hitRes, start, end, FQuat::Identity, colObjQueryParams, shape, colQueryParams);
+			if (hit && hitRes.bBlockingHit)
+			{
+				//Transform position to the Hand Space
+				FVector effectPos = handW.InverseTransformPosition(hitRes.ImpactPoint);
+				handEffector[kv.Key] = effectPos;
+				break;
+			}
+		}
+		//If the trace completed and we don't hit anything
+		if (!hit)
+		{
+			handEffector[kv.Key] = map[kv.Key][0];// Take the initial position of the finger in the opened hand
+		}
+	}
+}
+
+void UVRCharacterAnimInstance::CalculateHandFingerPosition(bool right)
+{
+	if (!SkeletalMesh || !Self) return;
+	const FTransform skelMeshTransformW = SkeletalMesh->GetComponentTransform();
+	const FName handSocketName = right ? RightHandSocketName : LeftHandSocketName;
+	if (handSocketName.IsNone() || !SkeletalMesh->DoesSocketExist(handSocketName)) return;
+	const FTransform handTransformW = SkeletalMesh->GetSocketTransform(handSocketName);
+	const UWorld* w = GetWorld();
+	TMap<FName, FVector>& handEffectorsPositions = right ? RightHandEffectorPositions : LeftHandEffectorPositions;
+	const TMap<FName, FVector>& handEffectorPositionsHandSpace = right ? m_RightHandEffectorPositionsInHandSpace : m_LeftHandEffectorPositionsInHandSpace;
+	const FTransform handRelToMesh = handTransformW.GetRelativeTransform(skelMeshTransformW);
+	for (const auto& kv : handEffectorPositionsHandSpace)
+	{
+		handEffectorsPositions[kv.Key] = handRelToMesh.TransformPosition(kv.Value);
+		if (DebugHandTracesCollisions && w)
+		{
+			DrawDebugSphere(w, handTransformW.TransformPosition(kv.Value), DebugHandTracesCollisionsSphereRadius, 8, FColor::Red);
+		}
+	}
+}
+
+void UVRCharacterAnimInstance::DrawDebugHandSockets()
+{
+	if (!DebugHandGrabSockets || !SkeletalMesh) return;
+	UWorld* w = GetWorld();
+	if (!w) return;
+	//Right hand
+	const FVector rightHand = SkeletalMesh->GetSocketLocation(RightHandGrabSocketName);
+	DrawDebugSphere(w, rightHand, 2.f, 6, FColor::Green);
+	//Left hand
+	const FVector leftHand = SkeletalMesh->GetSocketLocation(LeftHandGrabSocketName);
+	DrawDebugSphere(w, leftHand, 2.f, 6, FColor::Green);
 }

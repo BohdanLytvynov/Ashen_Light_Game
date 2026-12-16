@@ -31,6 +31,13 @@
 #include "Subsystems/VRInteractionSubsystem.h"
 #include "Components/VRCharacter/Attributes/VRCharacterAttributeComponent.h"
 #include "Components/Base/HitDetectionSensor.h"
+#include "Utilities/Collision/CollisionUtility.h"
+#include <Kismet/GameplayStatics.h>
+#include "Debug/VRMotionControllerEmulator.h"
+#include "Interfaces/Animations/IVRCharacterAnimInstance.h"
+#include "Utilities/Math/MathUtility.h"
+#include "Debug/DebugHelper.h"
+#include "DrawDebugHelpers.h"
 
 AVRCharacter::AVRCharacter(const FObjectInitializer& init) : Super(init)
 {
@@ -51,7 +58,7 @@ AVRCharacter::AVRCharacter(const FObjectInitializer& init) : Super(init)
 	//Camera Fade Component
 	CameraFadeComponent = CreateDefaultSubobject<UStaticMeshComponent>("Camera Fade Component");
 	if (!CameraFadeComponent) return;
-	DisablePhysicsAndCollision(CameraFadeComponent);
+	FCollisionUtility::DisablePhysicsAndCollision(CameraFadeComponent);
 	CameraFadeComponent->SetHiddenInGame(true);//Hide it during start
 	CameraFadeComponent->SetCastShadow(false);//We don't want to use extra resources for shades calculations
 	CameraFadeComponent->SetupAttachment(CameraComponent);
@@ -60,7 +67,7 @@ AVRCharacter::AVRCharacter(const FObjectInitializer& init) : Super(init)
 	CapsuleCollisionComponent = CreateDefaultSubobject<UCapsuleComponent>(TEXT("Physics Collision Capsule"));
 	if (!CapsuleCollisionComponent) return;
 	CapsuleCollisionComponent->SetupAttachment(TrackingSpaceOrigin);
-	CapsuleCollisionComponent->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
+	CapsuleCollisionComponent->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
 	CapsuleCollisionComponent->SetCollisionResponseToAllChannels(ECollisionResponse::ECR_Overlap);
 	CapsuleCollisionComponent->SetCollisionResponseToChannel(ECollisionChannel::ECC_Camera, ECollisionResponse::ECR_Ignore);
 	CapsuleCollisionComponent->SetCollisionResponseToChannel(ECollisionChannel::ECC_Visibility, ECollisionResponse::ECR_Block);
@@ -77,8 +84,7 @@ AVRCharacter::AVRCharacter(const FObjectInitializer& init) : Super(init)
 	if (!SkeletalMeshComponent) return;
 	SkeletalMeshComponent->SetupAttachment(CapsuleCollisionComponent);
 	SkeletalMeshComponent->SetReceivesDecals(false);
-	DisablePhysicsAndCollision(SkeletalMeshComponent);
-	SkeletalMeshComponent->bReceivesDecals = false;
+	FCollisionUtility::DisablePhysicsAndCollision(SkeletalMeshComponent);
 
 	//Right motion Controller
 	RightMotionController = CreateDefaultSubobject<UMotionControllerComponent>(TEXT("Right Motion Controller"));
@@ -88,7 +94,7 @@ AVRCharacter::AVRCharacter(const FObjectInitializer& init) : Super(init)
 	RightMotionController->bDisableLowLatencyUpdate = false;
 	RightMotionController->bDisplayDeviceModel = true;//Allow to render the defaul mesh for motion controllers
 	RightMotionController->DisplayModelSource = FName("OculusHMD");//Set default for Oculus Quest
-	DisablePhysicsAndCollision(RightMotionController);
+	FCollisionUtility::DisablePhysicsAndCollision(RightMotionController);
 	//Rigth Widget Interaction Component
 	WidgetInteractionRight = CreateDefaultSubobject<UWidgetInteractionComponent>(TEXT("Widget Interaction Right"));
 	if (!WidgetInteractionRight) return;
@@ -101,7 +107,7 @@ AVRCharacter::AVRCharacter(const FObjectInitializer& init) : Super(init)
 	LeftMotionController->bDisableLowLatencyUpdate = false;
 	LeftMotionController->bDisplayDeviceModel = true;
 	LeftMotionController->DisplayModelSource = FName("OculusHMD");
-	DisablePhysicsAndCollision(LeftMotionController);
+	FCollisionUtility::DisablePhysicsAndCollision(LeftMotionController);
 	//Left Widget Interaction Component
 	WidgetInteractionLeft = CreateDefaultSubobject<UWidgetInteractionComponent>(TEXT("Widget Interaction left"));
 	if (!WidgetInteractionLeft) return;
@@ -138,7 +144,15 @@ AVRCharacter::AVRCharacter(const FObjectInitializer& init) : Super(init)
 	if (GroundHitSensor)
 	{
 		GroundHitSensor->SetIgnoredActors(&m_ActorsToIgnore);
-		GroundHitSensor->SetTrackingComponent(CameraComponent);
+		GroundHitSensor->SetTrackingComponent(CapsuleCollisionComponent);
+		GroundHitSensor->CapsuleHalfHeightMultiplier = 2.f;//Cause we will set the start of the scan at the top of the Capsule Collision Compoennt using SensorOffset
+	}
+	GroundHitSensor_2 = CreateDefaultSubobject<UGroundHitSensor>(TEXT("Ground Hit Sensor 2"));
+	if (GroundHitSensor_2)
+	{
+		GroundHitSensor_2->SetIgnoredActors(&m_ActorsToIgnore);
+		GroundHitSensor_2->SetTrackingComponent(CameraComponent);
+		GroundHitSensor->CapsuleHalfHeightMultiplier = 2.f;//Cause we will set the start of the scan at the top of the Capsule Collision Compoennt using SensorOffset
 	}
 	CameraVelocitySensor = CreateDefaultSubobject<UVelocitySensor>(TEXT("Camera Velocity Sensor"));
 	if (CameraVelocitySensor)
@@ -181,7 +195,6 @@ AVRCharacter::AVRCharacter(const FObjectInitializer& init) : Super(init)
 	if (RightHitDetectionSensor)
 	{
 		RightHitDetectionSensor->SetVelocitySensor(RightMotionControllerVelocitySensor);
-		RightHitDetectionSensor->SetOwner(this);
 		RightHitDetectionSensor->SetScanEnable(false);
 		RightHitDetectionSensor->SetIgnoredActors(&m_ActorsToIgnore);
 		RightHitDetectionSensor->SetupAttachment(RightMotionController);
@@ -191,13 +204,11 @@ AVRCharacter::AVRCharacter(const FObjectInitializer& init) : Super(init)
 	if (LeftHitDetectionSensor)
 	{
 		LeftHitDetectionSensor->SetVelocitySensor(LeftMotionControllerVelocitySensor);
-		LeftHitDetectionSensor->SetOwner(this);
 		LeftHitDetectionSensor->SetScanEnable(false);
 		LeftHitDetectionSensor->SetIgnoredActors(&m_ActorsToIgnore);
 		LeftHitDetectionSensor->SetupAttachment(LeftMotionController);
 	}
 
-	GlobalStateBlackboard = NewObject<UStateBlackboard>();
 	//Configure State Managers
 	//Locomotion
 	LocomotionStateManager = CreateDefaultSubobject<UStateManagerComponent>(TEXT("Locomotion State Manager Component"));
@@ -221,8 +232,6 @@ AVRCharacter::AVRCharacter(const FObjectInitializer& init) : Super(init)
 				m->Set(true, ELocomotionSpace::ELS_Physical, ELocomotionSpace::ELS_TrackingSpace);
 				m->Set(true, ELocomotionSpace::ELS_TrackingSpace, ELocomotionSpace::ELS_Physical);
 			});
-		LocomotionStateManager->AddGlobalBlackBoard(GlobalStateBlackboard);
-		LocomotionStateManager->SwitchState(ELocomotionSpace::ELS_Physical);
 	}	
 
 	//Gravity
@@ -271,35 +280,40 @@ AVRCharacter::AVRCharacter(const FObjectInitializer& init) : Super(init)
 				m->Set(true, EGravityState::EGS_InMesh, EGravityState::EGS_InAir);
 				m->Set(true, EGravityState::EGS_InMesh, EGravityState::EGS_Grounded);
 			});
-		GravityStateManager->AddGlobalBlackBoard(GlobalStateBlackboard);
-		GravityStateManager->SwitchState(EGravityState::EGS_InAir);
 	}
 	
 	//VR Controllers Hit Targets
 	LeftMotionControllerHitTarget = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("Left Motion Controller Hit Target"));
-	if (LeftMotionControllerHitTarget)
+	if (LeftMotionControllerHitTarget && LeftMotionControllerHitSensor)
 	{
 		LeftMotionControllerHitTarget->SetupAttachment(GetRootComponent());
-		DisablePhysicsAndCollision(LeftMotionControllerHitTarget);
+		FCollisionUtility::DisablePhysicsAndCollision(LeftMotionControllerHitTarget);
 		LeftMotionControllerHitTarget->bReceivesDecals = false;
+		LeftMotionControllerHitSensor->SetHitTarget(LeftMotionControllerHitTarget);
 	}
 	RightMotionControllerHitTarget = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("Right Motion Controller Hit Target"));
-	if (RightMotionControllerHitTarget)
+	if (RightMotionControllerHitTarget && RightMotionControllerHitSensor)
 	{
 		RightMotionControllerHitTarget->SetupAttachment(GetRootComponent());
-		DisablePhysicsAndCollision(RightMotionControllerHitTarget);
+		FCollisionUtility::DisablePhysicsAndCollision(RightMotionControllerHitTarget);
 		RightMotionControllerHitTarget->bReceivesDecals = false;
+		RightMotionControllerHitSensor->SetHitTarget(RightMotionControllerHitTarget);
 	}
 
 	//Attributes
 	CharacterAttributeComponent = CreateDefaultSubobject <UVRCharacterAttributeComponent>(TEXT("Character Attributes"));
 
-	initialPlayerMetricsCalculated = false;
+	m_initAnimInstance = false;	
 }
 
 void AVRCharacter::SetNewActorTransform(const FTransform& transform, bool sweep, FHitResult* outHit, ETeleportType teleType)
 {
 	SetActorTransform(transform, sweep, outHit, teleType);
+}
+
+IVRCharacterAnimInstanceInterface* AVRCharacter::GetAnimInstanceAsInterface() const
+{
+	return Cast<IVRCharacterAnimInstanceInterface>(GetCharAnimInstance());
 }
 
 float AVRCharacter::GetMass() const
@@ -321,7 +335,12 @@ bool AVRCharacter::IsJumping() const
 void AVRCharacter::BeginPlay()
 {
 	Super::BeginPlay();
-
+	GlobalStateBlackboard = NewObject<UStateBlackboard>();
+	if (GlobalStateBlackboard && GravityStateManager && LocomotionStateManager)
+	{
+		LocomotionStateManager->AddGlobalBlackBoard(GlobalStateBlackboard);
+		GravityStateManager->AddGlobalBlackBoard(GlobalStateBlackboard);
+	}
 	//We need this to ensure that Tick Component of the UFloatingPawnMovement will be executed first then -> VRCharacter's Tick function 
 	if (GetSkeletalMesh() && PawnMovement)
 	{
@@ -332,6 +351,7 @@ void AVRCharacter::BeginPlay()
 	//We are in VR Preview Mode
 	if (isInVR)
 	{
+		m_InSimulation = false;
 		//Set Tracking origin to Floor.When the game starts the camera will be placed in the center of the Tracking Space idealy. 
 		//Then it will be rised up according to the distance to the floor in the real room, 
 		// we also need to wait some period of time for proper initialization
@@ -346,19 +366,21 @@ void AVRCharacter::BeginPlay()
 	}
 	else//Other PIE mode (Simulation)
 	{
+		m_InSimulation = true;
 		if (CameraComponent)
 		{
 			CameraComponent->bLockToHmd = false;
 			CameraComponent->SetRelativeLocation(FVector(0.f, 0.f, PlayerPreviewHeight));
-			InitialPlayerHeight = PlayerPreviewHeight;
+			UVRCharacterAnimInstance* inst = GetCharAnimInstance();
+			float heightCorrection = 0.f;
+			if (inst)
+			{
+				heightCorrection = inst->GetZHeadOffset();
+			}
+			InitialPlayerHeight = PlayerPreviewHeight - heightCorrection;
 		}
 	}
-			
-	//Configure Decals
-	ConfigureDecalSize(DeadZoneDecalComponent, DeadZoneHeight, DeadZoneRadius, true);
-	ConfigureDecalSize(ActiveZoneComponent, ActiveZoneHeight, ActiveZoneRadius, true);
-	ConfigureDecalSize(PlayerAnchorDecalComponent, PlayerAnchorZoneHeight, PlayerAnchorZoneRadius, true);	
-	
+
 	if (LeftMotionControllerVelocitySensor)
 	{
 		LeftMotionControllerVelocitySensor->SyncPosition();
@@ -386,6 +408,7 @@ void AVRCharacter::BeginPlay()
 				return FString("");
 			});
 		LocomotionStateManager->BeginPlay();
+		LocomotionStateManager->SwitchState((uint8)ELocomotionSpace::ELS_Physical);
 	}
 	if (GravityStateManager)
 	{
@@ -406,6 +429,7 @@ void AVRCharacter::BeginPlay()
 				return FString("");
 			});
 		GravityStateManager->BeginPlay();
+		GravityStateManager->SwitchState((uint8)EGravityState::EGS_InAir);
 	}
 
 	FadeDynamicMaterial = UMaterialInstanceDynamic::Create(FadeMaterialBase, this);
@@ -418,8 +442,6 @@ void AVRCharacter::BeginPlay()
 	if (vrInter)
 	{
 		vrInter->RegisterPawn(this);
-		vrInter->SetGrabSocketName(RightHandGrabSocketName, true);
-		vrInter->SetGrabSocketName(LeftHandGrabSocketName, false);
 	}
 
 	if (RightHitDetectionSensor)
@@ -429,6 +451,24 @@ void AVRCharacter::BeginPlay()
 	if (LeftHitDetectionSensor)
 	{
 		LeftHitDetectionSensor->SyncPosition();
+	}
+	if (GroundHitSensor_2)
+	{
+		CachedGroundHitSensor2OffsetLength = GroundHitSensor_2->GetSensorOffset().Size();
+	}
+
+	if (!EnableInputEmulation) return;
+	TArray<AActor*> emulators;
+	UGameplayStatics::GetAllActorsOfClass(this, AVRMotionControllerEmulator::StaticClass(), emulators);
+	for (auto& a : emulators)
+	{
+		AVRMotionControllerEmulator* em = Cast<AVRMotionControllerEmulator>(a);
+		if (!em) continue;
+		if (em->Id == VREmulatorId)
+		{
+			em->VREmulationTarget = this;
+			break;
+		}
 	}
 }
 
@@ -495,7 +535,7 @@ void AVRCharacter::RecenterTrackingSpaceToActor()
 	RecenterTrackingSpaceToLocation(GetActorLocation());
 }
 
-UVRCharacterAnimInstance* AVRCharacter::GetCharAnimInstance()
+UVRCharacterAnimInstance* AVRCharacter::GetCharAnimInstance() const
 {
 	//If anim instance wasn't initialized
 	if (!VRCharacterAnimInstance)
@@ -515,25 +555,28 @@ UVRCharacterAnimInstance* AVRCharacter::GetCharAnimInstance()
 
 float AVRCharacter::GetGroundVelocityRatio() const
 {
-	if (!PawnMovement || FMath::IsNearlyZero(CharacterAttributeComponent->RunSpeed)) return 0.f;
+	if (FMath::IsNearlyZero(CharacterAttributeComponent->RunSpeed)) return 0.f;
 	//We calculate normalize Velocity clamped to the [0 ; 1] in XY plane
-	return FMath::Clamp(PawnMovement->Velocity.Size2D() / CharacterAttributeComponent->RunSpeed, 0.f, 1.f);
+	return FMath::Clamp(CurrVelocity.Size2D() / CharacterAttributeComponent->RunSpeed, 0.f, 1.f);
 }
 
-void AVRCharacter::InitializeBodyMetrics()
+void AVRCharacter::InitializeAnimInstance()
 {
-	if (!initialPlayerMetricsCalculated && CameraComponent)
+	if (!m_initAnimInstance && CameraComponent)
 	{
 		float CurrentCamZ = CameraComponent->GetRelativeLocation().Z;
 		if (CurrentCamZ > 80.0f)
 		{
 			InitialPlayerHeight = CurrentCamZ;
-			initialPlayerMetricsCalculated = true;
+			m_initAnimInstance = true;
 			UVRCharacterAnimInstance* inst = GetCharAnimInstance();
 			if (inst)
 			{
 				inst->CalculateUniversalScaleFactor(CurrentCamZ);
 				inst->CalculateFootHeight();
+				inst->BuildHandTraceDictionaries();
+				inst->CalculateStepsForTracePathes();
+				inst->SetInterpTimeForTracePathCalculations();
 			}
 		}
 	}
@@ -553,6 +596,7 @@ UVRInteractionSubsystem* AVRCharacter::GetVRSubSystem()
 
 void AVRCharacter::UpdateVRControllerButtonState(EVRControllerHand hand, EVRButtonType butType, bool bIsPressed)
 {
+	if (m_InSimulation) return;
 	UVRInteractionSubsystem* vrInter = GetVRSubSystem();
 	if (!vrInter) return;
 	vrInter->UpdatePlayerButtonState(this, hand, butType, bIsPressed);
@@ -560,6 +604,7 @@ void AVRCharacter::UpdateVRControllerButtonState(EVRControllerHand hand, EVRButt
 
 void AVRCharacter::UpdadeVRControllerAxisState(EVRControllerHand hand, EVRButtonType butType, float axisValue)
 {
+	if (m_InSimulation) return;
 	UVRInteractionSubsystem* vrInter = GetVRSubSystem();
 	if (!vrInter) return;
 	vrInter->UpdatePlayerAxisState(this, hand, butType, axisValue);
@@ -567,6 +612,7 @@ void AVRCharacter::UpdadeVRControllerAxisState(EVRControllerHand hand, EVRButton
 
 void AVRCharacter::UpdateVRControllerThumbstickAxis(EVRControllerHand hand, float axisValue, bool xAxis)
 {
+	if (m_InSimulation) return;
 	UVRInteractionSubsystem* vrInter = GetVRSubSystem();
 	if (!vrInter) return;
 	vrInter->UpdatePlayerAxisThumbstickState(this, hand, axisValue, xAxis);
@@ -574,6 +620,7 @@ void AVRCharacter::UpdateVRControllerThumbstickAxis(EVRControllerHand hand, floa
 
 void AVRCharacter::UpdateVRControllerTouchState(EVRControllerHand hand, EVRButtonType butType, bool bIsTouched)
 {
+	if (m_InSimulation) return;
 	UVRInteractionSubsystem* vrInter = GetVRSubSystem();
 	if (!vrInter) return;
 	vrInter->UpdatePlayerTouchState(this, hand, butType, bIsTouched);
@@ -593,30 +640,35 @@ void AVRCharacter::UpdateVRAnimInstanceTriggerState(bool right, bool pressed)
 	inst->SetTriggerState(right, pressed);
 }
 
-void AVRCharacter::DisablePhysicsAndCollision(UPrimitiveComponent* comp)
+void AVRCharacter::UpdateTrackingSpaceOrientation(float deltaTime)
 {
-	if (!comp) return;
-	comp->SetSimulatePhysics(false);
-	comp->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-	comp->SetCollisionResponseToAllChannels(ECollisionResponse::ECR_Ignore);
-}
+	if (!CameraComponent) return;
+	const FVector normDir = CameraComponent->GetForwardVector();
+	const FVector forward = GetActorForwardVector();
+	const FVector up = GetActorUpVector();
+	const FVector forwardPrj = (forward - (forward | up) * up).GetSafeNormal();
+	FVector normDirPrj = (normDir - (normDir | up) * up).GetSafeNormal();
 
-void AVRCharacter::ProcessHitTarget(UStaticMeshComponent* hitTarget, UMotionControllerHitSensor* hitSensor)
-{
-	if (!hitSensor || !hitTarget) return;
-	FHitResult hit = hitSensor->GetHit();
-	if (!hitSensor->IsHit() && !hit.bBlockingHit)
+	UWorld* w = GetWorld();
+	FVector center = GetActorLocation();
+	DrawDebugDirectionalArrow(w, center, center + 50.f * forwardPrj, 40, FColor::Red);
+	DrawDebugDirectionalArrow(w, center, center + 50.f * normDirPrj, 40, FColor::Green);
+	float angleZ = FMathUtility::GetAngleBetweenVectorsDeg(normDirPrj, forwardPrj, up);
+	FDebugHelper::DrawDebugMessage(23, 1, FColor::Orange, FString::Printf(TEXT("angle: %f"), angleZ));
+
+	if (FMath::Abs(angleZ) > 3.f)
 	{
-		hitTarget->SetVisibility(false);
+		const FVector OldCamLoc = CameraComponent->GetComponentLocation();
+		const FVector ActorLoc = GetActorLocation();		
+		const FRotator CurrentRot = GetActorRotation();
+		const FRotator TargetRot = CurrentRot + FRotator(0.0f, angleZ, 0.0f);
+		FRotator SmoothedRot = FMath::RInterpTo(CurrentRot, TargetRot, deltaTime, 20.f);
+		SmoothedRot.Pitch = 0.0f;
+		SmoothedRot.Roll = 0.0f;
+		SetActorRotation(SmoothedRot);
+		const FVector NewRelLoc = SmoothedRot.UnrotateVector(OldCamLoc - ActorLoc);
+		CameraComponent->SetRelativeLocation(NewRelLoc);
 	}
-	else
-	{
-		hitTarget->SetVisibility(true);
-		FVector SurfaceLocation = hit.ImpactPoint + (hit.ImpactNormal * 0.1f);
-		FQuat TargetRotation = FRotationMatrix::MakeFromZ(hit.ImpactNormal).ToQuat();
-		hitTarget->SetWorldLocationAndRotation(SurfaceLocation, TargetRotation);
-	}
-	
 }
 
 void AVRCharacter::OnHMDRecenterFinished()
@@ -624,6 +676,10 @@ void AVRCharacter::OnHMDRecenterFinished()
 	if (!CameraComponent) return;
 	InitialPlayerHeight = CameraComponent->GetRelativeLocation().Z;
 	RecalibrateCapsuleAndMeshComponent();
+	if (LocomotionStateManager)
+	{
+		LocomotionStateManager->SwitchState(ELocomotionSpace::ELS_Physical);
+	}
 }
 
 void AVRCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputComponent)
@@ -670,6 +726,13 @@ void AVRCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputCompone
 	//Trigger Axis
 	PlayerInputComponent->BindAxis(FName("TriggerAxisLeft"), this, &AVRCharacter::OnLeftTriggerAxisChanged);
 	PlayerInputComponent->BindAxis(FName("TriggerAxisRight"), this, &AVRCharacter::OnRightTriggerAxisChanged);
+	//Primary Axis
+	PlayerInputComponent->BindAxis(FName("RightPrimaryAxis"), this, &AVRCharacter::OnRightPrimaryButtonAxisChanged);
+	PlayerInputComponent->BindAxis(FName("LeftPrimaryAxis"), this, &AVRCharacter::OnLeftPrimaryButtonAxisChanged);
+	//Secondary Axis
+	PlayerInputComponent->BindAxis(FName("RightSecondaryAxis"), this, &AVRCharacter::OnRightSecondaryButtonAxisChanged);
+	PlayerInputComponent->BindAxis(FName("LeftSecondaryAxis"), this, &AVRCharacter::OnLeftSecondaryButtonAxisChanged);
+
 }
 
 void AVRCharacter::OnRightGrabButtonPressed()
@@ -720,24 +783,40 @@ void AVRCharacter::OnRightTriggerButtonPressed()
 {
 	UpdateVRControllerButtonState(EVRControllerHand::Right, EVRButtonType::Trigger, true);
 	UpdateVRAnimInstanceTriggerState(true, true);
+	if (RightHitDetectionSensor)
+	{
+		RightHitDetectionSensor->SetScanEnable(true);
+	}
 }
 
 void AVRCharacter::OnRightTriggerButtonReleased()
 {
 	UpdateVRControllerButtonState(EVRControllerHand::Right, EVRButtonType::Trigger, false);
 	UpdateVRAnimInstanceTriggerState(true, false);
+	if (RightHitDetectionSensor)
+	{
+		RightHitDetectionSensor->SetScanEnable(false);
+	}
 }
 
 void AVRCharacter::OnLeftTriggerButtonPressed()
 {
 	UpdateVRControllerButtonState(EVRControllerHand::Left, EVRButtonType::Trigger, true);
 	UpdateVRAnimInstanceTriggerState(false, true);
+	if (LeftHitDetectionSensor)
+	{
+		LeftHitDetectionSensor->SetScanEnable(true);
+	}
 }
 
 void AVRCharacter::OnLeftTriggerButtonReleased()
 {
 	UpdateVRControllerButtonState(EVRControllerHand::Left, EVRButtonType::Trigger, false);
 	UpdateVRAnimInstanceTriggerState(false, false);
+	if (LeftHitDetectionSensor)
+	{
+		LeftHitDetectionSensor->SetScanEnable(false);
+	}
 }
 
 void AVRCharacter::OnLeftPrimaryButtonPressed()
@@ -753,21 +832,11 @@ void AVRCharacter::OnLeftPrimaryButtonReleased()
 void AVRCharacter::OnRightPrimaryButtonPressed()
 {
 	UpdateVRControllerButtonState(EVRControllerHand::Right, EVRButtonType::Primary, true);
-	//To do Should be moved from future plugin
-	if (LocomotionStateManager && LocomotionStateManager->GetCurrentState<ELocomotionSpace>() != ELocomotionSpace::ELS_TrackingSpace)
-	{
-		LocomotionStateManager->SwitchState(ELocomotionSpace::ELS_TrackingSpace);
-	}
 }
 
 void AVRCharacter::OnRightPrimaryButtonReleased()
 {
 	UpdateVRControllerButtonState(EVRControllerHand::Right, EVRButtonType::Primary, false);
-	//To do Should be moved from future plugin
-	if (LocomotionStateManager && LocomotionStateManager->GetCurrentState<ELocomotionSpace>() != ELocomotionSpace::ELS_Physical)
-	{
-		LocomotionStateManager->SwitchState(ELocomotionSpace::ELS_Physical);
-	}
 }
 
 void AVRCharacter::OnLeftSecondaryButtonPressed()
@@ -850,6 +919,26 @@ void AVRCharacter::OnRightTriggerAxisChanged(float value)
 	UpdadeVRControllerAxisState(EVRControllerHand::Right, EVRButtonType::Trigger, value);
 }
 
+void AVRCharacter::OnRightPrimaryButtonAxisChanged(float value)
+{
+	UpdadeVRControllerAxisState(EVRControllerHand::Right, EVRButtonType::Primary, value);
+}
+
+void AVRCharacter::OnLeftPrimaryButtonAxisChanged(float value)
+{
+	UpdadeVRControllerAxisState(EVRControllerHand::Left, EVRButtonType::Primary, value);
+}
+
+void AVRCharacter::OnRightSecondaryButtonAxisChanged(float value)
+{
+	UpdadeVRControllerAxisState(EVRControllerHand::Right, EVRButtonType::Secondary, value);
+}
+
+void AVRCharacter::OnLeftSecondaryButtonAxisChanged(float value)
+{
+	UpdadeVRControllerAxisState(EVRControllerHand::Left, EVRButtonType::Secondary, value);
+}
+
 void AVRCharacter::RecalibrateCapsuleAndMeshComponent()
 {
 	if (!CapsuleCollisionComponent || !CameraComponent) return;
@@ -868,7 +957,7 @@ void AVRCharacter::RecalibrateCapsuleAndMeshComponent()
 		FVector MeshLoc = SkeletalMeshComponent->GetRelativeLocation();
 		//the root of the Skeletal mesh is located at the feet of the model we need to move it down to halfheight of the capsule
 		//And the origin of the Skeletal Mesh is located not at the bottom of the foot it is raised up for some value
-		MeshLoc.Z = -halfHeight + (cameraHeadDelta / 2.f);//Cause we resize mesh from the center
+		MeshLoc.Z = -halfHeight;//Cause we resize mesh from the center
 		SkeletalMeshComponent->SetRelativeLocation(MeshLoc);
 	}
 }
@@ -910,30 +999,72 @@ bool AVRCharacter::GetGroundHit(FHitResult& hit) const
 	return GroundHitSensor->IsHit();
 }
 
-void AVRCharacter::Move(const FVector& vel, bool instant)
+FVector AVRCharacter::GetUnitAxisVector(EAxis::Type axis) const
 {
-	if (!PawnMovement) return;
-	if (instant)
+	switch (axis)
 	{
-		PawnMovement->Velocity = vel;
+	case EAxis::None:
+		return FVector::ZeroVector;
+	case EAxis::X:
+		return Super::GetActorForwardVector();
+	case EAxis::Y:
+		return Super::GetActorRightVector();
+	case EAxis::Z:
+		return Super::GetActorUpVector();
 	}
-	else
+
+	return FVector::ZeroVector;
+}
+
+void AVRCharacter::SetRelativeLocation(const FVector& location)
+{
+	Super::SetActorRelativeLocation(location);
+}
+
+void AVRCharacter::SetRelativeTransform(const FTransform& t)
+{
+	Super::SetActorRelativeTransform(t);
+}
+
+float AVRCharacter::GetCurrentStepHeight() const
+{
+	if (!GroundHitSensor || !GroundHitSensor_2) return 0.f;
+	const bool gh1Hit = GroundHitSensor->IsHit();
+	const bool gh2Hit = GroundHitSensor_2->IsHit();
+	if (!gh1Hit && !gh2Hit) return 0.f;
+	const float gh1Pos = GroundHitSensor->GetHit().ImpactPoint.Z;
+	const float gh2Pos = GroundHitSensor_2->GetHit().ImpactPoint.Z;
+	return gh2Pos - gh1Pos;
+}
+
+void AVRCharacter::Move(const FVector& normDir, float deltaTime)
+{
+	float currMaxVelocity = PawnMovement->MaxSpeed;
+	float currVelocitySq = CurrVelocity.SizeSquared();
+	if ((currVelocitySq < currMaxVelocity * currMaxVelocity) && !normDir.IsNearlyZero())
 	{
-		AddMovementInput(vel);
+		CurrVelocity = FMath::VInterpConstantTo(CurrVelocity, normDir * currMaxVelocity, deltaTime, PawnMovement->Acceleration);
+	}
+	else if ((currVelocitySq >= currMaxVelocity * currMaxVelocity) && !normDir.IsNearlyZero())
+	{
+		CurrVelocity = normDir * currMaxVelocity;
+	}
+	else if (normDir.IsNearlyZero())
+	{
+		CurrVelocity = FMath::VInterpConstantTo(CurrVelocity, FVector::ZeroVector, deltaTime, PawnMovement->Deceleration);
+	}
+
+	if (!CurrVelocity.IsNearlyZero())
+	{
+		FVector pos = GetActorLocation() + (CurrVelocity * deltaTime); // S = V*t
+		SetActorLocation(pos, false, nullptr, ETeleportType::TeleportPhysics);
 	}
 }
 
-void AVRCharacter::Move(const FVector& dir, float value, bool instant)
+void AVRCharacter::MoveInstant(const FVector& dir, float value)
 {
 	if (!PawnMovement) return;
-	if (instant)
-	{
-		PawnMovement->Velocity = dir * value;
-	}
-	else
-	{
-		AddMovementInput(dir, value);
-	}
+	PawnMovement->Velocity = dir * value;
 }
 
 void AVRCharacter::StopMovement()
@@ -941,6 +1072,7 @@ void AVRCharacter::StopMovement()
 	if (!PawnMovement) return;
 	//Stop all the movement
 	PawnMovement->StopMovementImmediately();
+	CurrVelocity = FVector::ZeroVector;
 }
 
 void AVRCharacter::Walk()
@@ -955,7 +1087,7 @@ void AVRCharacter::Run()
 	PawnMovement->MaxSpeed = CharacterAttributeComponent->RunSpeed;
 }
 
-FTransform AVRCharacter::GetActorTransform()
+FTransform AVRCharacter::GetActorTransform() const
 {
 	return this->GetTransform();
 }
@@ -1015,31 +1147,78 @@ void AVRCharacter::DrawMsg(const FString& msg)
 	}
 }
 
-void AVRCharacter::UpdateCapsuleComponentPosition()
+void AVRCharacter::UpdateCapsuleComponentPosition(float DeltaTime)
 {
 	if (!CameraComponent || !CapsuleCollisionComponent) return;
 	//We take the position of the VR Camera relative to the Track Space origin
-	FVector CameraLoc = CameraComponent->GetRelativeLocation();
-	//Dont forget to shift down Capsule Component by -half height of the Capsule Component
+	FVector CameraLoc = CameraComponent->GetRelativeLocation();	
 	float currentHalfHeight = CapsuleCollisionComponent->GetUnscaledCapsuleHalfHeight();
-	FVector TargetCapsuleLoc(CameraLoc.X, CameraLoc.Y, currentHalfHeight);
-	//Take to the account Mesh Offset, as Capsule is the Parent of the Mesh. And we have to shift it back in X axis so Camera will be in the eye location
+	FVector CameraLoc2D(CameraLoc.X, CameraLoc.Y, 0.f);
+	float sizeSq = CameraLoc2D.SizeSquared();
+	bool meshSync = false;
+	GlobalStateBlackboard->TryGetValue(Constants::LocomotionState::MeshSync, meshSync);
+	if (sizeSq > MeshSyncThreshold * MeshSyncThreshold && meshSync)
+	{
+		TargetCapsuleLoc = FMath::VInterpTo(TargetCapsuleLoc, FVector(CameraLoc.X, CameraLoc.Y, currentHalfHeight), DeltaTime, CapsuleSyncInterpConstant);
+	}
+	else
+	{
+		TargetCapsuleLoc = FMath::VInterpTo(TargetCapsuleLoc, FVector(TargetCapsuleLoc.X, TargetCapsuleLoc.Y, currentHalfHeight), DeltaTime, CapsuleSyncInterpConstant);
+	}
 	CapsuleCollisionComponent->SetRelativeLocation(TargetCapsuleLoc, false, nullptr, ETeleportType::TeleportPhysics);
 }
 
 void AVRCharacter::ApplyRotationFromCameraToCapsule(float DeltaTime)
 {
 	if (!CameraComponent || !CapsuleCollisionComponent) return;
-	//Get the yaw component of the rotaion (Along Z axis) in a tracking Space
-	float HeadYaw = CameraComponent->GetRelativeRotation().Yaw;
-	//Get Current Rotation of the Skeletal Mesh, so we don't copy it, we accumulate
-	FRotator CurrentRot = CapsuleCollisionComponent->GetRelativeRotation();
-	//Build Yaw rotation Matrix
-	FRotator TargetRot = FRotator(0.f, HeadYaw, 0.f);
-	//Calculate new interpolated rotation
-	FRotator SmoothedRot = FMath::RInterpTo(CurrentRot, TargetRot, DeltaTime, 10.0f);
-	//Apply rotation
-	CapsuleCollisionComponent->SetRelativeRotation(SmoothedRot);
+
+	// 1. Get raw Forward Vector of the camera
+	const FVector RawCameraForward = CameraComponent->GetForwardVector();
+
+	// 2. Ignore rotation calculations if the player looks too far Up or Down (|Z| > 0.85 means ~60+ degrees Pitch)
+	// This prevents Gimbal Lock singularity and erratic spinning when looking at the sky or shoes.
+	if (FMath::Abs(RawCameraForward.Z) > 0.86f)
+	{
+		return;
+	}
+
+	// 3. Project camera forward vector onto XY plane cleanly
+	const FVector CameraForward2D = FVector(RawCameraForward.X, RawCameraForward.Y, 0.0f).GetSafeNormal();
+	const FVector CapsForward2D = CapsuleCollisionComponent->GetForwardVector().GetSafeNormal2D();
+
+	if (CameraForward2D.IsNearlyZero() || CapsForward2D.IsNearlyZero()) return;
+		
+	// 4. Calculate current angle between camera facing direction and capsule
+	const float Dot = FVector::DotProduct(CameraForward2D, CapsForward2D);
+	const float CurrentAngleDeg = FMath::RadiansToDegrees(FMath::Acos(FMath::Clamp(Dot, -1.0f, 1.0f)));
+
+	// 5. Hysteresis logic: Start rotating if angle > threshold, stop when nearly aligned (< 5 degrees)
+	if (CurrentAngleDeg > MeshRotationAngle)
+	{
+		IsRotatingCapsule = true;
+	}
+	else if (CurrentAngleDeg < MinMeshRotationAngle)
+	{
+		IsRotatingCapsule = false;
+	}
+
+	// 6. Apply rotation if active
+	if (IsRotatingCapsule)
+	{
+		// Clean Yaw from 2D vector
+		const float TargetYawDeg = FMath::RadiansToDegrees(FMath::Atan2(CameraForward2D.Y, CameraForward2D.X));
+		const FRotator TargetRot = FRotator(0.0f, TargetYawDeg, 0.0f);
+
+		const FRotator CurrentRot = CapsuleCollisionComponent->GetComponentRotation();
+		const FRotator SmoothedRot = FMath::RInterpTo(CurrentRot, TargetRot, DeltaTime, MeshRotInterpConstant);
+
+		CapsuleCollisionComponent->SetWorldRotation(SmoothedRot);
+	}
+}
+
+UMotionControllerHitSensor* AVRCharacter::GetMotionControllerHitSensor(bool right) const
+{
+	return right ? RightMotionControllerHitSensor : LeftMotionControllerHitSensor;	
 }
 
 UObstacleSensor* AVRCharacter::GetObstacleSensor() const
@@ -1071,40 +1250,22 @@ bool AVRCharacter::IsCrouching(float* crouchDepth) const
 	return h > CharacterAttributeComponent->CrouchThreshold;
 }
 
-#if WITH_EDITOR
-
-void AVRCharacter::PostEditChangeProperty(FPropertyChangedEvent& PropertyChangedEvent)
+float AVRCharacter::GetDeadZoneRadius() const
 {
-	//Get the properety name that was changed by the canging it's value in editor
-	FName propName = PropertyChangedEvent.GetPropertyName();
-	if (propName == NAME_None) return;
-	if (propName == GET_MEMBER_NAME_CHECKED(AVRCharacter, DeadZoneRadius) 
-		|| propName == GET_MEMBER_NAME_CHECKED(AVRCharacter, DeadZoneHeight))
-	{
-		ConfigureDecalSize(DeadZoneDecalComponent, DeadZoneHeight, DeadZoneRadius, true);
-	}
-	else if (propName == GET_MEMBER_NAME_CHECKED(AVRCharacter, ActiveZoneRadius)
-		|| propName == GET_MEMBER_NAME_CHECKED(AVRCharacter, ActiveZoneHeight))
-	{
-		ConfigureDecalSize(ActiveZoneComponent, ActiveZoneHeight, ActiveZoneRadius, true);
-	}
-	else if (propName == GET_MEMBER_NAME_CHECKED(AVRCharacter, PlayerAnchorZoneRadius)
-		|| propName == GET_MEMBER_NAME_CHECKED(AVRCharacter, PlayerAnchorZoneHeight))
-	{
-		ConfigureDecalSize(PlayerAnchorDecalComponent, PlayerAnchorZoneHeight, PlayerAnchorZoneRadius, true);
-	}
+	if (!DeadZoneDecalComponent) return 0.f;
+	//Assume decal is a circle
+	return DeadZoneDecalComponent->DecalSize.Y;
 }
-
-#endif
 
 void AVRCharacter::Tick(float DeltaTime)
 {
 	Super::Tick(DeltaTime);
+	
 	//Call one time after game started. Need for Bone Scale factor calculation
-	InitializeBodyMetrics();
+	InitializeAnimInstance();
 	//Controls Capsule Mesh Component Relations
 	RecalibrateCapsuleAndMeshComponent();
-	UpdateCapsuleComponentPosition();
+	UpdateCapsuleComponentPosition(DeltaTime);
 	ApplyRotationFromCameraToCapsule(DeltaTime);
 	//Call Sensors
 	float capsHalfHeight = CapsuleCollisionComponent->GetScaledCapsuleHalfHeight();
@@ -1116,7 +1277,21 @@ void AVRCharacter::Tick(float DeltaTime)
 	if (GroundHitSensor && CapsuleCollisionComponent)
 	{
 		GroundHitSensor->UpdateCapsuleHalfHeight(capsHalfHeight);
-		GroundHitSensor->DoScan(DeltaTime);
+		GroundHitSensor->SetSensorOffset(FVector(0.f, 0.f, capsHalfHeight));
+		GroundHitSensor->DoScan(DeltaTime);		
+	}
+
+	const FVector camRelative = CameraComponent->GetRelativeLocation();
+	const FVector camRelative2D(camRelative.X, camRelative.Y, 0.f);
+	const FTransform actorTransform = GetActorTransform();
+	const FVector scanDirWorld = actorTransform.TransformVectorNoScale(camRelative2D);
+
+	if (GroundHitSensor_2)
+	{
+		const FVector offset = scanDirWorld.GetSafeNormal() * CachedGroundHitSensor2OffsetLength;
+		GroundHitSensor_2->UpdateCapsuleHalfHeight(capsHalfHeight);
+		GroundHitSensor_2->SetSensorOffset(offset);
+		GroundHitSensor_2->DoScan(DeltaTime);
 	}
 	if (CameraVelocitySensor)
 	{
@@ -1130,27 +1305,31 @@ void AVRCharacter::Tick(float DeltaTime)
 	{
 		RightMotionControllerVelocitySensor->DoScan(DeltaTime);
 	}
-	if (ObstacleSensor)
+	if (ObstacleSensor && CameraComponent && !camRelative2D.IsNearlyZero())
 	{
-		ObstacleSensor->SetScanDirection(CameraVelocitySensor->GetVelocity());
+		ObstacleSensor->SetScanDirection(scanDirWorld.GetSafeNormal());
 		ObstacleSensor->DoScan(DeltaTime);
 	}
-	if (LeftMotionControllerHitSensor)
+	UVRInteractionSubsystem* vrInter = GetVRSubSystem();
+	
+	if (LeftMotionControllerHitSensor && vrInter)
 	{
 		LeftMotionControllerHitSensor->DoScan(DeltaTime);
-		ProcessHitTarget(LeftMotionControllerHitTarget, LeftMotionControllerHitSensor);
+		vrInter->ProcessMotionControllerHitSensor(LeftMotionControllerHitSensor, EVRControllerHand::Left, this);
 	}
-	if (RightMotionControllerHitSensor)
+	if (RightMotionControllerHitSensor && vrInter)
 	{
 		RightMotionControllerHitSensor->DoScan(DeltaTime);
-		ProcessHitTarget(RightMotionControllerHitTarget, RightMotionControllerHitSensor);
-	}
-	//Subsytems
-	UVRInteractionSubsystem* vrInter = GetVRSubSystem();
-	if (vrInter)
-	{
 		vrInter->ProcessMotionControllerHitSensor(RightMotionControllerHitSensor, EVRControllerHand::Right, this);
-		vrInter->ProcessMotionControllerHitSensor(LeftMotionControllerHitSensor, EVRControllerHand::Left, this);
+	}
+	//Logic for fist Hit Detection
+	if (LeftHitDetectionSensor)
+	{
+		LeftHitDetectionSensor->DoScan(DeltaTime);
+	}
+	if (RightHitDetectionSensor)
+	{
+		RightHitDetectionSensor->DoScan(DeltaTime);
 	}
 
 	//Physics Gravity Calculations
@@ -1166,11 +1345,8 @@ void AVRCharacter::Tick(float DeltaTime)
 	UVRCharacterAnimInstance* inst = GetCharAnimInstance();
 	if (inst)
 	{
-		//We require additional sensors for Elbows or some Math 
 		inst->CalculateElbowJointTarget(DeltaTime);
-		inst->CalculateFootIKEffectors(this, DeltaTime);
-		inst->CalculateSpineRotation(DeltaTime);
-		inst->CalculateMotionControllerTransform(RightMotionController, true, DeltaTime);
-		inst->CalculateMotionControllerTransform(LeftMotionController, false, DeltaTime);
+		//Will be called one time at the start of the game
+		inst->CalculateTracePath();
 	}
 }
