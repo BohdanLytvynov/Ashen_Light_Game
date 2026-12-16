@@ -1,10 +1,12 @@
-// Fill out your copyright notice in the Description page of Project Settings.
-
-#include "Components/Items/Interaction/GrabItemInteractionState.h"
+﻿#include "Components/Items/Interaction/GrabItemInteractionState.h"
 #include "Components/Base/StateManagerComponent.h"
 #include "Dto/FVRControllerButtonsState.h"
-#include "Subsystems/VRInteractionSubsystem.h"
+#include "Interfaces/Animations/IVRCharacterAnimInstance.h"
 #include "Enums.h"
+#include "Components/ShapeComponent.h"
+#include "DrawDebugHelpers.h"
+#include "Debug/DebugHelper.h"
+#include "Constants.h"
 
 UGrabItemInteractionState::UGrabItemInteractionState(const FObjectInitializer& init) : Super(init)
 {
@@ -14,43 +16,53 @@ void UGrabItemInteractionState::OnStateEnter()
 {
 	IInteractable* inter = GetContext();
 	if (!inter) return;
-
-	inter->SwitchPhysicsManager(EItemPhysicsState::EIGS_Kinematic);
-
-	const EVRControllerHand primaryHand = inter->GetVRHand(true);
-	const EVRControllerHand secondaryHand = inter->GetVRHand(false);
-
+	//Get Item Owner
 	m_OwningActor = inter->GetItemOwner();
-	m_OrigItemScale = inter->GetActorTransform().GetScale3D();
-
-	UVRInteractionSubsystem* vrInter = inter->GetVRInterSubsystem();
-	if (vrInter)
-	{
-		m_RightHandGrabSocketName = vrInter->GetGrabSocketName(true);
-		m_LeftHandGrabSocketName = vrInter->GetGrabSocketName(false);
-	}
-
 	if (m_OwningActor)
 	{
+		//Get Item owners Skeletal Mesh
 		m_ownersSkelMesh = m_OwningActor->FindComponentByClass<USkeletalMeshComponent>();
 	}
+	IVRCharacterAnimInstanceInterface* anim = inter->GetVRCharacterAnimInstanceInterface();
+	if (!anim) return;
+	// Get the current hand initiating the grab (can be left or right)
+	EVRControllerHand primaryHand = inter->GetVRHand(true);
+	bool socketToGrab = true;//Always primary usually
+	//Decide the socket to grab
+	if (ItemSocketMappingMode == EItemSocketMappingMode::EISM_HandSpecific)
+	{
+		//Override Socket according to the grabbing hand
+		socketToGrab = GetItemsGrabSocket(primaryHand);
 
-	// 1. Initialize Primary Grip
+	}
+	// If the hand is valid, perform the socket-based attachment
 	if (primaryHand != EVRControllerHand::None)
 	{
-		m_IsGrabbed = true;
-		TryAttachBySocket(inter, primaryHand, true);
-	}
-
-	// 2. Initialize Secondary Grip (if both hands are grabbing upon state entry)
-	if (secondaryHand != EVRControllerHand::None && secondaryHand != primaryHand)
-	{
-		m_IsTwoHanded = true;
-		TryAttachBySocket(inter, secondaryHand, false);
-	}
-	else
-	{
-		m_IsTwoHanded = false;
+		if (ItemGripBehavior == EItemGripType::EIGT_SocketAttach)
+		{
+			// Switch item to kinematic mode for precise following of the controller movement
+			inter->SwitchPhysicsManager(EItemPhysicsState::EIGS_Kinematic);
+			EnableMotionControllerHitSensor(inter, primaryHand, false);
+			TryDetachBySocket(inter);
+			TryAttachBySocket(inter, primaryHand, socketToGrab);
+		}
+		else if(ItemGripBehavior == EItemGripType::EIGT_PhysicalConstraint)
+		{
+			// To do....
+		}
+		//Set Grip type to OneHanded because it is the Item with simple Socket Attach
+		m_currHandle = EVRHandleType::EVRHT_OneHanded;
+		bool hand = false;
+		VRHandToBool(primaryHand, hand);
+		UMeshComponent* mesh = inter->GetMesh();
+		if (mesh)
+		{
+			mesh->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
+		}
+		//Detect finger Positions
+		anim->PerformFingerTraces(hand);
+		//Enable Finger position Adjustments
+		anim->EnableHandAdjustment(hand, true);
 	}
 }
 
@@ -62,248 +74,187 @@ void UGrabItemInteractionState::OnStateTick(float DeltaTime)
 	IInteractable* inter = GetContext();
 	if (!stateManager || !inter) return;
 
-	const EVRControllerHand primHand = inter->GetVRHand(true);
-	const EVRControllerHand secHand = inter->GetVRHand(false);
+	const EVRControllerHand primHand = inter->GetVRHand(true);//Left || Right
+	const EVRControllerHand secHand = inter->GetVRHand(false);//Left || Right
 
 	// 1. Verify primary hand input state
-	bool bIsPrimaryStillGrabbing = false;
+	bool isPrimaryStillGrabbing = false;
 	if (primHand != EVRControllerHand::None)
 	{
 		FVRControllerButtonsState primButtons;
 		inter->GetVRControllerButtonState(primHand, primButtons);
-		bIsPrimaryStillGrabbing = primButtons.bGripPressed;
+		isPrimaryStillGrabbing = primButtons.bGripPressed;
 	}
 
 	// 2. Verify secondary hand input state
-	bool bIsSecondaryStillGrabbing = false;
+	bool isSecondaryStillGrabbing = false;
 	if (secHand != EVRControllerHand::None)
 	{
 		FVRControllerButtonsState secButtons;
 		inter->GetVRControllerButtonState(secHand, secButtons);
-		bIsSecondaryStillGrabbing = secButtons.bGripPressed;
+		isSecondaryStillGrabbing = secButtons.bGripPressed;
 	}
 
-	if (!CacheItemScale)
+	HandleOneHandedSimpleGrip(inter, stateManager, primHand);
+
+	if (CurrentOpacity > 0.f)
 	{
-		m_OrigItemScale = inter->GetActorTransform().GetScale3D();
-	}
-
-	// 3. Handle hand release logic, Hand Swapping, and dynamically attaching/detaching Secondary Grip
-	if (!bIsPrimaryStillGrabbing)
-	{
-		if (bIsSecondaryStillGrabbing)
-		{
-			// Promote the secondary hand to become the new primary hand
-			inter->PromoteSecondaryToPrimary();
-
-			// Fetch updated primary hand after promotion
-			const EVRControllerHand newPrimHand = inter->GetVRHand(true);
-
-			// Recalculate m_PrimaryGripRelativeTransform for the new primary hand
-			TryAttachBySocket(inter, newPrimHand, true);
-			m_IsTwoHanded = false;
-		}
-		else
-		{
-			// Both hands released -> transition back to Idle state
-			m_IsGrabbed = false;
-			m_IsTwoHanded = false;
-			stateManager->SwitchState(EItemInteractiveState::EIIS_Idle);
-			return;
-		}
-	}
-	else
-	{
-		// Primary hand is actively holding the item
-		if (secHand != EVRControllerHand::None && bIsSecondaryStillGrabbing)
-		{
-			// Secondary hand is gripping: dynamically attach secondary socket if not attached yet
-			if (!m_IsTwoHanded)
-			{
-				m_IsTwoHanded = true;
-				TryAttachBySocket(inter, secHand, false);
-			}
-		}
-		else
-		{
-			// Secondary hand released or not gripping
-			if (m_IsTwoHanded)
-			{
-				m_IsTwoHanded = false;
-				inter->ResetStateForHand(false);
-			}
-		}
-	}
-
-	// 4. Update item spatial transform for the current frame (Tick)
-	const EVRControllerHand activePrimHand = inter->GetVRHand(true);
-	const EVRControllerHand activeSecHand = inter->GetVRHand(false);
-
-	if (activePrimHand == EVRControllerHand::None) return;
-
-	if (m_IsTwoHanded && activeSecHand != EVRControllerHand::None && activeSecHand != activePrimHand)
-	{
-		// Two-handed grip update (Position + Aim Vector alignment)
-		UpdateTwoHandedTransform(inter, activePrimHand, activeSecHand, DeltaTime);
-	}
-	else
-	{
-		// Single-handed grip update (Direct matrix composition)
-		UpdateSingleHandTransform(inter, activePrimHand);
+		//UpdateGlowMatOpacity(0.f); -- for testing
 	}
 }
 
 bool UGrabItemInteractionState::TryAttachBySocket(IInteractable* inter, EVRControllerHand hand, bool primary)
 {
-	if (!m_OwningActor) return false;
+	if (!EnableSecondarySocket && !primary) return false;
+	if (!m_ownersSkelMesh || !m_OwningActor || !inter) return false;
+	IVRCharacterAnimInstanceInterface* charI = inter->GetVRCharacterAnimInstanceInterface();
+	if (!charI) return false;
 
-	USkeletalMeshComponent* ownersSkelMesh = m_OwningActor->FindComponentByClass<USkeletalMeshComponent>();
-	if (!ownersSkelMesh) return false;
+	bool right = false;
+	if (!VRHandToBool(hand, right)) return false;
 
-	const FName handSocketName = (hand == EVRControllerHand::Right) ? m_RightHandGrabSocketName : m_LeftHandGrabSocketName;
-	if (handSocketName.IsNone() || !ownersSkelMesh->DoesSocketExist(handSocketName))
+	const FName socketName = charI->GetHandGrabSocketName(right);
+	if (socketName.IsNone() || !m_ownersSkelMesh->DoesSocketExist(socketName)) return false;
+
+	UShapeComponent* root = inter->GetCollisionShape();
+	if (!root) return false;
+
+	const FAttachmentTransformRules rules(
+		EAttachmentRule::SnapToTarget,
+		EAttachmentRule::SnapToTarget,
+		EAttachmentRule::KeepWorld,
+		true
+	);
+	if (!root->AttachToComponent(m_ownersSkelMesh, rules, socketName)) return false;
+
+	// Transform of the Item Socket relative to the Root Component
+	FTransform itemSocketRel;
+	if (!inter->GetItemSocketTransform(itemSocketRel, ERelativeTransformSpace::RTS_Component, primary))
 	{
 		return false;
 	}
 
-	const FTransform HandSocketWorld = ownersSkelMesh->GetSocketTransform(handSocketName, ERelativeTransformSpace::RTS_World);
-	return TryAttachBySocket_Internal(inter, HandSocketWorld, primary);
-}
-
-void UGrabItemInteractionState::UpdateSingleHandTransform(IInteractable* inter, EVRControllerHand primaryHand)
-{
-	if (!m_OwningActor || !inter) return;
-
-	const FName primarySocketName = (primaryHand == EVRControllerHand::Right) ? m_RightHandGrabSocketName : m_LeftHandGrabSocketName;
-
-	USkeletalMeshComponent* ownersSkelMesh = m_OwningActor->FindComponentByClass<USkeletalMeshComponent>();
-	if (!ownersSkelMesh) return;
-
-	const FTransform PrimaryHandWorld = ownersSkelMesh->GetSocketTransform(primarySocketName, ERelativeTransformSpace::RTS_World);
-	FTransform NewRootWorld = m_PrimaryGripRelativeTransform * PrimaryHandWorld;
-
-	NewRootWorld.SetScale3D(m_OrigItemScale);
-	inter->SetNewActorTransform(NewRootWorld, false, nullptr, ETeleportType::TeleportPhysics);
-}
-
-void UGrabItemInteractionState::UpdateTwoHandedTransform(IInteractable* inter, EVRControllerHand primaryHand, EVRControllerHand secondaryHand, float DeltaTime)
-{
-	if (!m_OwningActor || !inter) return;
-
-	const FName primarySocketName = (primaryHand == EVRControllerHand::Right) ? m_RightHandGrabSocketName : m_LeftHandGrabSocketName;
-	const FName secondarySocketName = (secondaryHand == EVRControllerHand::Right) ? m_RightHandGrabSocketName : m_LeftHandGrabSocketName;
-
-	USkeletalMeshComponent* ownersSkelMesh = m_OwningActor->FindComponentByClass<USkeletalMeshComponent>();
-	if (!ownersSkelMesh) return;
-
-	// 1. Fetch world transforms for both hand (controller) sockets
-	const FTransform PrimaryHandWorld = ownersSkelMesh->GetSocketTransform(primarySocketName, ERelativeTransformSpace::RTS_World);
-	const FTransform SecondaryHandWorld = ownersSkelMesh->GetSocketTransform(secondarySocketName, ERelativeTransformSpace::RTS_World);
-
-	// 2. Compute baseline item transform as if held by the primary hand only
-	FTransform BaseRootWorld = m_PrimaryGripRelativeTransform * PrimaryHandWorld;
-	BaseRootWorld.SetScale3D(FVector::OneVector);
-
-	// 3. Retrieve local grab socket transforms on the item itself
-	UMeshComponent* ItemMesh = inter->GetMesh();
-	if (!ItemMesh) return;
-
-	const FName primItemSocketName = inter->GetItemSocketName(true);
-	const FName secItemSocketName = inter->GetItemSocketName(false);
-
-	if (primItemSocketName.IsNone() || secItemSocketName.IsNone() ||
-		!ItemMesh->DoesSocketExist(primItemSocketName) || !ItemMesh->DoesSocketExist(secItemSocketName))
-	{
-		BaseRootWorld.SetScale3D(m_OrigItemScale);
-		inter->SetNewActorTransform(BaseRootWorld, false, nullptr, ETeleportType::TeleportPhysics);
-		return;
-	}
-
-	// Fetch world Item Socket's transforms
-	const FTransform PrimItemSocketWorld = ItemMesh->GetSocketTransform(primItemSocketName, ERelativeTransformSpace::RTS_World);
-	const FTransform SecItemSocketWorld = ItemMesh->GetSocketTransform(secItemSocketName, ERelativeTransformSpace::RTS_World);
-	//Get true root (Physical Collsiion Component)
-	USceneComponent* itemRoot = ItemMesh->GetAttachmentRoot();
-	if (!itemRoot)
-	{
-		itemRoot = ItemMesh;
-	}
-	const FTransform ItemRootTransform = itemRoot->GetComponentTransform();
-	//Primary and Secondary Item Socket's Transforms relative to the Item's Root Component
-	const FTransform PrimItemSocketLocal = PrimItemSocketWorld.GetRelativeTransform(ItemRootTransform);
-	const FTransform SecItemSocketLocal = SecItemSocketWorld.GetRelativeTransform(ItemRootTransform);
-
-	// Calculate expected world locations of item sockets based on BaseRootWorld
-	const FTransform ExpectedPrimItemSocketWorld = PrimItemSocketLocal * BaseRootWorld;
-	const FTransform ExpectedSecItemSocketWorld = SecItemSocketLocal * BaseRootWorld;
-
-	// 4. Calculate aim vectors (Current item alignment vs Target hand-to-hand direction)
-	const FVector CurrentItemAimVector = (ExpectedSecItemSocketWorld.GetLocation() - ExpectedPrimItemSocketWorld.GetLocation()).GetSafeNormal();
-	const FVector TargetHandAimVector = (SecondaryHandWorld.GetLocation() - PrimaryHandWorld.GetLocation()).GetSafeNormal();
-
-	if (CurrentItemAimVector.IsNearlyZero() || TargetHandAimVector.IsNearlyZero()) return;
-
-	// 5. Calculate rotation delta required to align item axis with the hand vector
-	const FQuat TargetDeltaRotation = FQuat::FindBetweenVectors(CurrentItemAimVector, TargetHandAimVector);
-	const FQuat AimDeltaRotation = FQuat::Slerp(FQuat::Identity, TargetDeltaRotation, FMath::Clamp(DeltaTime * 30.0f, 0.0f, 1.0f));
-
-	// 6. Rotate root around the primary hand grab socket (Pivot point)
-	const FVector PivotPoint = ExpectedPrimItemSocketWorld.GetLocation();
-	const FVector NewLocation = PivotPoint + AimDeltaRotation.RotateVector(BaseRootWorld.GetLocation() - PivotPoint);
-	const FQuat NewRotation = AimDeltaRotation * BaseRootWorld.GetRotation();
-
-	const FTransform FinalTwoHandedTransform(NewRotation, NewLocation, m_OrigItemScale);
-
-	inter->SetNewActorTransform(FinalTwoHandedTransform, false, nullptr, ETeleportType::TeleportPhysics);
-}
-
-bool UGrabItemInteractionState::TryAttachBySocket_Internal(IInteractable* inter, const FTransform& handSocketWorld, bool primary)
-{
-	if (!inter || !m_ownersSkelMesh || !m_OwningActor) return false;
-	UMeshComponent* ItemMesh = inter->GetMesh();
-	if (!ItemMesh) return false;
-
-	const FName socketName = inter->GetItemSocketName(primary);
-	if (socketName.IsNone() || !ItemMesh->DoesSocketExist(socketName))
-	{
-		return false;
-	}
-
-	// 1. Strip scale from sockets to process Position and Rotation only
-	FTransform UnscaledItemSocket = ItemMesh->GetSocketTransform(socketName, ERelativeTransformSpace::RTS_World);
-	UnscaledItemSocket.SetScale3D(FVector::OneVector);
-
-	FTransform UnscaledHandSocket = handSocketWorld;
-	UnscaledHandSocket.SetScale3D(FVector::OneVector);
-
-	USceneComponent* rootComp = ItemMesh->GetAttachmentRoot();
-	USceneComponent* targetComp = (rootComp != nullptr) ? rootComp : ItemMesh;
-
-	if (primary)
-	{
-		// 2. Compute clean alignment delta
-		const FTransform delta = UnscaledItemSocket.Inverse() * UnscaledHandSocket;
-
-		// 3. Strip scale from item root before matrix multiplication
-		FTransform rootT = targetComp->GetComponentTransform();
-		rootT.SetScale3D(FVector::OneVector);
-
-		// 4. Final transform with manually assigned m_OrigItemScale
-		FTransform targetRootT = rootT * delta;
-		targetRootT.SetScale3D(m_OrigItemScale);
-
-		inter->SetNewActorTransform(targetRootT, false, nullptr, ETeleportType::TeleportPhysics);
-
-		// 5. Relative grip transform (Position and Rotation only)
-		m_PrimaryGripRelativeTransform = targetRootT.GetRelativeTransform(UnscaledHandSocket);
-		m_PrimaryGripRelativeTransform.SetScale3D(FVector::OneVector);
-	}
-	else
-	{
-		// 6. Calculate secondary grip offset relative to unscaled hand socket
-		m_SecondaryGripRelativeTransform = UnscaledItemSocket.GetRelativeTransform(UnscaledHandSocket);
-		m_SecondaryGripRelativeTransform.SetScale3D(FVector::OneVector);
-	}
+	// Offset from Socket to Root in Socket space, rotated into parent (handSocket) space
+	const FVector rootOffsetInSocketSpace = itemSocketRel.Inverse().GetLocation();
+	const FVector adjustedRelLoc = root->GetRelativeRotation().RotateVector(rootOffsetInSocketSpace);
+	root->SetRelativeLocation(adjustedRelLoc);
 
 	return true;
+}
+
+bool UGrabItemInteractionState::TryDetachBySocket(IInteractable* inter)
+{
+	if (!inter) return false;
+	UShapeComponent* root = inter->GetCollisionShape();
+	if (!root) return false;
+	const FDetachmentTransformRules rules(EDetachmentRule::KeepWorld, true);
+	root->DetachFromComponent(rules);
+	return true;
+}
+
+void UGrabItemInteractionState::HandleOneHandedSimpleGrip(IInteractable* inter, UStateManagerComponent* stateManager, EVRControllerHand primHand)
+{
+	if (!inter || !m_OwningActor || !stateManager) return;
+	if (m_currHandle != EVRHandleType::EVRHT_OneHanded) return;
+	if (primHand == EVRControllerHand::None) return;
+	//We assume if primary hand is right and we want to switch item's hand, then secondary will be left, otherwise - right
+	const EVRControllerHand secHand = GetSecondaryHand(primHand, m_OwningActor);
+	if (secHand == EVRControllerHand::None) return;
+	FVRControllerButtonsState primButtons;
+	if (!GetControllerButtonsState(primButtons, primHand, m_OwningActor)) return;
+	const bool isPrimaryPressed = primButtons.bGripPressed;
+	FVRControllerButtonsState secondButtons;
+	if (!GetControllerButtonsState(secondButtons, secHand, m_OwningActor)) return;
+	const bool isSecondaryPressed = secondButtons.bGripPressed;
+	if (!isPrimaryPressed)
+	{
+		bool rightPrimary = false;//Right - true left - false
+		IVRCharacterAnimInstanceInterface* anim = inter->GetVRCharacterAnimInstanceInterface();
+		bool transfer = false;
+		if (isSecondaryPressed)
+		{
+			UVRInteractionSubsystem* vrInter = GetVRInterSubsystem();
+			if (!vrInter || !m_ownersSkelMesh) return;
+			//Is Primary hand - Right or Left
+			if(!VRHandToBool(primHand, rightPrimary)) return;
+			//Get Hand Sockets on a mesh
+			if (!anim) return;
+			FName primSocketName = anim->GetHandGrabSocketName(rightPrimary);
+			FName secSocketName = anim->GetHandGrabSocketName(!rightPrimary);
+			if (!m_ownersSkelMesh->DoesSocketExist(primSocketName) || !m_ownersSkelMesh->DoesSocketExist(secSocketName))
+				return;
+			FVector primSocketLoc = m_ownersSkelMesh->GetSocketLocation(primSocketName);
+			FVector secSocketLoc = m_ownersSkelMesh->GetSocketLocation(secSocketName);
+			float distanceSq = FVector::DistSquared(primSocketLoc, secSocketLoc);
+			if (distanceSq <= HandDistanceExchangeThreshold * HandDistanceExchangeThreshold)
+			{
+				//Switch hand
+				if (ItemGripBehavior == EItemGripType::EIGT_SocketAttach)
+				{
+					TryDetachBySocket(inter);
+				}
+				//Enable Motion Controller of the curr primary hand before switch
+				RemoveItemFromHitSensorIgnore(inter, primHand);
+				EnableMotionControllerHitSensor(inter, primHand, true);
+				AddItemToHitSensorIgnore(inter, secHand);
+				EnableMotionControllerHitSensor(inter, secHand, false);
+				bool itemsSocket = true;
+				if (ItemSocketMappingMode == EItemSocketMappingMode::EISM_HandSpecific)
+				{
+					itemsSocket = GetItemsGrabSocket(secHand);
+				}
+				//Attach to the new hand
+				if (ItemGripBehavior == EItemGripType::EIGT_SocketAttach)
+				{
+					transfer = TryAttachBySocket(inter, secHand, itemsSocket);
+				}
+				//Set the new primary hand
+				inter->SetHand(secHand, true);
+				//Clear Previous
+				inter->SetHand(EVRControllerHand::None, false);
+			}
+		}
+
+		//Case when switch failed
+		if (!transfer)
+		{
+			//Need this, because we have the glitch when we release the item
+			AddItemToHitSensorIgnore(inter, primHand);
+			if (ItemGripBehavior == EItemGripType::EIGT_SocketAttach)
+			{
+				TryDetachBySocket(inter);
+			}
+			stateManager->SwitchState(EItemInteractiveState::EIIS_Idle);
+		}
+		else //Switch successful
+		{
+			//Turn off hand adjustment for previous hand
+			anim->EnableHandAdjustment(rightPrimary, false);
+			anim->ClearHandAdjustments(rightPrimary);
+			//Turn on hand adjustment for new hand
+			anim->PerformFingerTraces(!rightPrimary);
+			anim->EnableHandAdjustment(!rightPrimary, true);
+		}
+	}
+}
+
+void UGrabItemInteractionState::HandleTwoHandedGrip()
+{
+	if (m_currHandle != EVRHandleType::EVRHT_TwoHanded) return;
+
+}
+
+EVRControllerHand UGrabItemInteractionState::GetSecondaryHand(EVRControllerHand primary, APawn* owner) const
+{
+	if (primary == EVRControllerHand::None) return primary;
+	else if (primary == EVRControllerHand::Right) return EVRControllerHand::Left;
+	else if (primary == EVRControllerHand::Left) return EVRControllerHand::Right;
+	return EVRControllerHand::None;
+}
+
+bool UGrabItemInteractionState::GetItemsGrabSocket(EVRControllerHand hand) const
+{
+	if (hand == EVRControllerHand::None) return false;
+	else if (hand == EVRControllerHand::Right) return true;
+	else return false;
 }

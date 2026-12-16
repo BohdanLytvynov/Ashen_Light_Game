@@ -19,10 +19,10 @@ public:
 	void OnStateEnter() override;
 protected:
 
-	UPROPERTY(VisibleAnywhere, Category = "Grounded State")
+	UPROPERTY(EditAnywhere, Category = "Grounded State")
 	float FallDamageVelocityThreshold;
 
-	UPROPERTY(VisibleDefaultsOnly, Category = "Ground State")
+	UPROPERTY(EditAnywhere, Category = "Ground State")
 	float SnapToGroundVelocity = 10.f;
 private:
 	float CalculateFallDamage(float verticalVelocity) const;

@@ -12,17 +12,17 @@ USimPhysicsItemState::USimPhysicsItemState(const FObjectInitializer& init) : Sup
 void USimPhysicsItemState::OnStateEnter()
 {
 	Super::OnStateEnter();
-
 	IInteractable* inter = GetContext();
-	if (!inter) return;	
+	if (!inter) return;
 	UPrimitiveComponent* primRoot = inter->GetPhysicsRootComponent();
 	if (!primRoot) return;
+	ResetCollisionToDefault(primRoot);
 	//We cache velocity first cause we need 
 	const FVector throwVelocity = inter->GetLinearVelocity();
 	float throwVel = 0.f;
 	// Enable full rigid body physics simulation and gravity
 	primRoot->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
-	primRoot->SetSimulatePhysics(true);
+	primRoot->SetSimulatePhysics(true);	
 	const AActor* owner = inter->GetItemOwner();
 	FVector linearMomentum = FVector::ZeroVector;
 	float mass = inter->GetPhysicalMass();
@@ -32,14 +32,14 @@ void USimPhysicsItemState::OnStateEnter()
 		FVector throwDir = FVector::ZeroVector;
 		if (UseForwardVectorForThrow)
 		{
-			throwDir = inter->GetBasisVector(FName("X"));
+			throwDir = inter->GetUnitAxisVector(EAxis::X);
 		}
 		else
 		{
 			throwDir = throwVelocity.GetSafeNormal();
 			if (throwDir.IsNearlyZero())
 			{
-				throwDir = inter->GetBasisVector(FName("X"));
+				throwDir = inter->GetUnitAxisVector(EAxis::X);
 			}
 		}
 		finalVelocity = throwDir * ThrowSpeed;

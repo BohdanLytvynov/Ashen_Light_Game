@@ -17,6 +17,7 @@ public:
 	UInMeshStateComponent(const FObjectInitializer& init);
 	void OnStateTick(float DeltaTime) override;
 	void OnStateExit() override;
+	void OnStateEnter() override;
 protected:
 	UPROPERTY(EditAnywhere, Category = "In Mesh State")
 	float CameraFadeDistance = 5.f;

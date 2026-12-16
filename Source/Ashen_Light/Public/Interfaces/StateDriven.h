@@ -23,7 +23,10 @@ class ASHEN_LIGHT_API IStateDriven
 	// Add interface functions to this class. This is the class that will be inherited to implement this interface.
 public:
 	//Gets Actor World Transform
-	virtual FTransform GetActorTransform() = 0;
+	virtual FTransform GetActorTransform() const = 0;
 	virtual void SetNewActorLocation(const FVector& worldLocation, bool sweep, FHitResult* outHit, ETeleportType teleType) = 0;
 	virtual void SetNewActorTransform(const FTransform& newTransform, bool sweep, FHitResult* outHit, ETeleportType teleType) = 0;
+	virtual FVector GetUnitAxisVector(EAxis::Type axis) const = 0;
+	virtual void SetRelativeLocation(const FVector& location) = 0;
+	virtual void SetRelativeTransform(const FTransform& t) = 0;
 };

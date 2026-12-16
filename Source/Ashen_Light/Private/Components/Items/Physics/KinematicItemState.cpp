@@ -20,14 +20,13 @@ void UKinematicItemState::OnStateEnter()
 
 	USceneComponent* rootComp = stMesh->GetAttachmentRoot() ? stMesh->GetAttachmentRoot() : stMesh;
 	UPrimitiveComponent* primRoot = Cast<UPrimitiveComponent>(rootComp);
-
 	if (primRoot)
 	{
 		// Fully disable physics simulation and scene collision queries
 		// We need this to be able react on World Static 
 		primRoot->SetSimulatePhysics(false);
 		primRoot->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
-		primRoot->SetCollisionResponseToAllChannels(ECR_Block);
-		primRoot->SetCollisionResponseToChannel(ECC_Visibility, ECR_Block);
+		primRoot->SetCollisionResponseToAllChannels(ECR_Ignore);
+		ResetCollisionToDefault(primRoot);
 	}
 }

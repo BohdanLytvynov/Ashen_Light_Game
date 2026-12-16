@@ -4,6 +4,8 @@
 #include "Components/Items/Interaction/PullingInteractionState.h"
 #include "Dto/FVRControllerButtonsState.h"
 #include "Components/Base/StateManagerComponent.h"
+#include "Subsystems/VRInteractionSubsystem.h"
+#include "Components/VRCharacter/Sensors/MotionControllerHitSensor.h"
 #include "Enums.h"
 
 UPullingInteractionState::UPullingInteractionState(const FObjectInitializer& init) : Super(init)
@@ -24,34 +26,39 @@ void UPullingInteractionState::OnStateTick(float DeltaTime)
 		stateManager->SwitchState(EItemInteractiveState::EIIS_Idle);
 		return;
 	}
-	//Can we Grab Item?
-	USceneComponent* source = inter->GetVRHoverReason(true);
-	if (source)
+	//Can we Grab Item?	
+	UMotionControllerHitSensor* hitSensor = inter->GetMotionControllerHitSensor(primHand);
+	if (!hitSensor) return;
+	USceneComponent* source = hitSensor->GetTrackingComponent();
+	if (!source) return;
+	const bool canGrab = inter->HasCapability((uint8)EItemCapabilities::EIC_Grab);
+	const bool canPull = inter->HasCapability((uint8)EItemCapabilities::EIC_Pull);
+	//In a world space
+	FVector HandPos = source->GetComponentLocation();
+	FVector ItemPos = inter->GetActorTransform().GetLocation();
+	const float distSq = FVector::DistSquared(HandPos, ItemPos);
+	if (distSq <= HandIkDisableThreshold * HandIkDisableThreshold)
 	{
-		const bool canGrab = inter->HasCapability((uint8)EItemCapabilities::EIC_Grab);
-		const bool canPull = inter->HasCapability((uint8)EItemCapabilities::EIC_Pull);
-		//In a world space
-		FVector HandPos = source->GetComponentLocation();
-		FVector ItemPos = inter->GetActorTransform().GetLocation();
-		float distSq = FVector::DistSquared(HandPos, ItemPos);
-		if ((distSq <= GrabThresholdDistance * GrabThresholdDistance) && canGrab)
+		//Add an ignore object to the MC Hit sensor of the primary hand
+		AddItemToHitSensorIgnore(inter, primHand);
+	}
+	if ((distSq <= GrabThresholdDistance * GrabThresholdDistance) && canGrab)
+	{
+		//Do Grab
+		stateManager->SwitchState(EItemInteractiveState::EIIS_Grab);
+		return;
+	}
+	else if (canPull)
+	{
+		FVector dir = (HandPos - ItemPos).GetSafeNormal();
+		FVector step = dir * PullingSpeed * DeltaTime;
+		FVector newLocation = ItemPos + step;
+		if (step.SizeSquared() >= distSq)
 		{
-			//Do Grab
-			stateManager->SwitchState(EItemInteractiveState::EIIS_Grab);
-			return;
+			newLocation = HandPos;
 		}
-		else if(canPull)
-		{
-			FVector dir = (HandPos - ItemPos).GetSafeNormal();
-			FVector step = dir * PullingSpeed * DeltaTime;
-			FVector newLocation = ItemPos + step;
-			if (step.SizeSquared() >= distSq)
-			{
-				newLocation = HandPos;
-			}
 
-			inter->SetNewActorLocation(newLocation, false, nullptr, ETeleportType::TeleportPhysics);
-		}
+		inter->SetNewActorLocation(newLocation, false, nullptr, ETeleportType::TeleportPhysics);
 	}
 }
 
@@ -60,4 +67,12 @@ void UPullingInteractionState::OnStateEnter()
 	IInteractable* inter = GetContext();
 	if (!inter) return;
 	inter->SwitchPhysicsManager(EItemPhysicsState::EIGS_Kinematic);
+	//Update Current Opacity
+	UMaterialInstanceDynamic* matInst = inter->GetGlowMaterialInstance();
+	if (matInst)
+		matInst->GetScalarParameterValue(FHashedMaterialParameterInfo("Opacity"), CurrentOpacity);
+	if (CurrentOpacity > 0.f)
+	{
+		UpdateGlowMatOpacity(0.f);
+	}
 }

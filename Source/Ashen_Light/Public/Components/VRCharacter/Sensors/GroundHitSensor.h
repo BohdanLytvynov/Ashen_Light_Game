@@ -21,6 +21,9 @@ public:
 	{
 		CapsuleHalfHeight = halfHeight;
 	}
+
+	UPROPERTY(EditAnywhere, Category = "Ground Sensor", meta = (ToolTip = "Capsule half height multiplier"))
+	float CapsuleHalfHeightMultiplier = 1.f;
 protected:
 	virtual bool DoScanInternalMulti(UWorld* w, TArray<FHitResult>& outHit, const FVector& start,
 		const FVector& end, const FQuat& quat,

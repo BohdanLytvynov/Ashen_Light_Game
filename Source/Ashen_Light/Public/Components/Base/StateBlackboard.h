@@ -12,7 +12,8 @@ using FBlackboardValue = TVariant <
 	FEmptyVariantState,           // Represents "Value not set / None"
 	// --- 1. Primitive Numeric & Logic Types ---
 	bool,                       // Flags and conditional states
-	int32,                      // Integers (counters, indices, enums)
+	int32,                      // Integers (counters, indices)
+	uint8,                      // Integers (enums)
 	float,                      // Scalar values (distance, health, timer)
 	// --- 2. Strings & Identifiers ---
 	FName,                      // Fast tags and identifiers (O(1) comparison)
@@ -44,11 +45,22 @@ public:
 	{
 		m_blackboard.FindOrAdd(Key).Set<T>(Value);
 	}
-	
+
 	template <typename T>
 	void SetValue(const wchar_t* key, const T& Value)
 	{
 		SetValue(FString(key), Value);
+	}
+
+	template<typename T>
+	void SetEnumValue(const wchar_t* key, const T& Value)
+	{
+		SetEnumValue(FString(key), static_cast<uint8>(Value));
+	}
+	
+	void SetEnumValue(const FString& key, uint8 Value)
+	{
+		m_blackboard.FindOrAdd(key).Set<uint8>(Value);
 	}
 
 	template <typename T>
@@ -79,6 +91,37 @@ public:
 	bool TryGetValue(const wchar_t* key, T& OutValue)
 	{
 		return TryGetValue(FString(key), OutValue);
+	}
+
+	template<typename T>
+	bool TryGetEnum(const wchar_t* key, T& OutValue)
+	{
+		return TryGetEnum(FString(key), OutValue);
+	}
+
+	template<typename T>
+	bool TryGetEnum(const FString& key, T& OutValue)
+	{
+		const FBlackboardValue* FoundValue = m_blackboard.Find(key);
+
+		if (!FoundValue)
+		{
+			UE_LOG(LogTemp, Warning, TEXT("[Blackboard] Key [%s] NOT found! Check sender logic."), *key);
+			return false;
+		}
+
+		if (FoundValue->IsType<uint8>())
+		{
+			uint8 e = FoundValue->Get<uint8>();
+			OutValue = static_cast<T>(e);
+			return true;
+		}
+
+		UE_LOG(LogTemp, Error, TEXT("[Blackboard] Key [%s] NOT the enum."),
+			*key,
+			FoundValue->GetIndex());
+
+		return false;
 	}
 
 	void Clear() { m_blackboard.Empty(); }

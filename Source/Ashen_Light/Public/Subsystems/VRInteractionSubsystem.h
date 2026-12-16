@@ -11,11 +11,12 @@
 /**
  * 
  */
+
 UCLASS()
 class ASHEN_LIGHT_API UVRInteractionSubsystem : public UWorldSubsystem
 {
 	GENERATED_BODY()
-	
+	friend class AVRMotionControllerEmulator;
 public:
 	/// <summary>
 	/// If sensor hit some IInteractable object, Hover state will be called on the hovered object
@@ -73,33 +74,15 @@ public:
 	/// <param name="Hand"> - Player's hand</param>
 	/// <param name="outControllerButtonState"> - State of the Buttons</param>
 	virtual void GetVRControllerButtonsState(APawn* PlayerPawn, EVRControllerHand Hand, FVRControllerButtonsState& outControllerButtonState);
-	/// <summary>
-	/// Set name of the Grab Hand Socket
-	/// </summary>
-	/// <param name="name"> - Skel Mesh Socket Name</param>
-	/// <param name="right"> - True - for the right hand, false - for the left hand</param>
-	FORCEINLINE void SetGrabSocketName(const FName& name, bool right)
-	{
-		if (right)
-		{
-			m_RightGrabSocketName = name;
-		}
-		else
-		{
-			m_LeftGrabSocketName = name;
-		}
-	}
-	/// <summary>
-	/// Gets Grab Socket Name for the VRCharacter
-	/// </summary>
-	/// <param name="bIsRightHand"> - True - right hand, false - left hand</param>
-	/// <returns>Name of the Grab Socket</returns>
-	FORCEINLINE FName GetGrabSocketName(bool bIsRightHand) const
-	{
-		return bIsRightHand ? m_RightGrabSocketName : m_LeftGrabSocketName;
-	}
 private:
 	TMap<TWeakObjectPtr<APawn>, FVRPlayerInputState> PlayersInputMap;//We store the Pointer to the Pawn and it's VR Controllers buttons states
-	FName m_RightGrabSocketName;
-	FName m_LeftGrabSocketName;
+	//Friend to AVRControllerEmulator
+	/// <summary>
+	/// Use only for VR Controller Emulator
+	/// </summary>
+	/// <param name="PlayerPawn"></param>
+	/// <param name="Hand"></param>
+	/// <param name="Button"></param>
+	/// <param name="bIsPressed"></param>
+	void UpdateVRAnimInstanceState(APawn* PlayerPawn, EVRControllerHand Hand, EVRButtonType Button, bool bIsPressed);
 };

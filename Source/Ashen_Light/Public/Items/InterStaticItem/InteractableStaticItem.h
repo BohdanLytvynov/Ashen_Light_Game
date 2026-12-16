@@ -15,5 +15,4 @@ class ASHEN_LIGHT_API AInteractableStaticItem : public AInteractableItem
 	GENERATED_BODY()
 public:
 	AInteractableStaticItem(const FObjectInitializer& init);
-
 };

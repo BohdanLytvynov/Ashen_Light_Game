@@ -12,8 +12,14 @@ USensorBase::USensorBase(const FObjectInitializer& init) : Super(init)
 	// ...
 }
 
+void USensorBase::SetSensorEnable(bool enable)
+{
+	if (enable == Enable) return;
+	Enable = enable;
+}
+
 bool USensorBase::CanScan() const
 {
-	return 	m_component != nullptr;
+	return 	(m_component != nullptr) && Enable;
 }
 

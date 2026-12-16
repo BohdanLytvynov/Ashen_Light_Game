@@ -4,7 +4,11 @@
 #include "Components/VRCharacter/Movement/PhysicalMovementComponent.h"
 #include <Components/Base/StateBlackboard.h>
 #include <Components/Base/StateManagerComponent.h>
+#include "Components/VRCharacter/Sensors/GroundHitSensor.h"
+#include "Components/CapsuleComponent.h"
 #include <Constants.h>
+#include "Enums.h"
+#include "DrawDebugHelpers.h"
 
 
 UPhysicalMovementComponent::UPhysicalMovementComponent(const FObjectInitializer& init) : Super(init)
@@ -20,11 +24,51 @@ void UPhysicalMovementComponent::OnStateEnter()
 	{
 		vrChar->StopMovement();
 	}
+	UStateManagerComponent* stateMan = GetStateManager();
+	if (!stateMan) return;
+	TryGetLocalBlackBoardValue(stateMan, Constants::LocomotionState::StopMovementAngleThreshold, StopMovementAngleThreshold);
 }
 
 void UPhysicalMovementComponent::OnStateTick(float DeltaTime)
 {
-	Super::HandleJump();
+	IVRCharacterInterface* inter = GetContext();
+	UStateManagerComponent* stateMan = GetStateManager();
+	UCameraComponent* camera = inter->GetVRCamera();
+	if (!inter || !stateMan || !camera) return;
+	float dh = inter->GetCurrentStepHeight();
+	if (dh > MaxStepHeight)
+	{
+		SetGlobalBlackBoardValue(stateMan, Constants::LocomotionState::MeshSync, false);
+	}
+	else
+	{
+		SetGlobalBlackBoardValue(stateMan, Constants::LocomotionState::MeshSync, true);
+	}
+	Super::HandleJump(inter);
+	bool inMesh = false;
+	TryGetGlobalBlackBoardValue(stateMan, Constants::LocomotionState::InMesh, inMesh);
+	if (!inMesh && CheckTrackingSpaceMovement(stateMan, inter))
+	{
+		FHitResult hit;
+		if (CheckObstacles(inter, hit))
+		{
+			//We got an obstacle
+			const FVector scanDir = GetObstacleScanDirection(inter);
+			float angle = GetAngleInDeg(scanDir, -hit.ImpactNormal);
+			if (angle >= StopMovementAngleThreshold)
+			{
+				//Can move
+				//Will glide across the normals of the obstacle
+				stateMan->SwitchState(ELocomotionSpace::ELS_TrackingSpace);
+			}
+		}
+		else
+		{
+			//Can move
+			//Need to switch to the Tracking Space Movement
+			stateMan->SwitchState(ELocomotionSpace::ELS_TrackingSpace);
+		}
+	}
 }
 
 void UPhysicalMovementComponent::BeginPlay()
@@ -35,5 +79,6 @@ void UPhysicalMovementComponent::BeginPlay()
 	if (!global) return;
 	global->SetValue(Constants::Gravity::GlobalVerticalVelocity, 0.f);
 	global->SetValue(Constants::JumpState::PendingJumping, false);
+	global->SetValue(Constants::LocomotionState::MeshSync, false);
+	global->SetValue(Constants::LocomotionState::MaxStepHeight, MaxStepHeight);
 }
-

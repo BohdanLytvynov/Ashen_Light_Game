@@ -9,7 +9,7 @@
 UHitSensor::UHitSensor(const FObjectInitializer& init) : Super(init)
 {
 	ObjectHit = false;
-	CollisionChannels.Add(UEngineTypes::ConvertToObjectType(ECollisionChannel::ECC_WorldStatic));
+	CollisionObjectTypes.Add(UEngineTypes::ConvertToObjectType(ECollisionChannel::ECC_WorldStatic));
 }
 
 bool UHitSensor::DoScanInternal(UWorld* w, FHitResult& outHit, 
@@ -37,7 +37,7 @@ void UHitSensor::ConfigureCollisionQueryParams(FCollisionQueryParams& params) co
 
 void UHitSensor::ConfigureCollisionObjectQueryParams(FCollisionObjectQueryParams& params) const
 {
-	for (const EObjectTypeQuery ObjectType : CollisionChannels)
+	for (const EObjectTypeQuery ObjectType : CollisionObjectTypes)
 	{
 		ECollisionChannel CollisionChannel = UEngineTypes::ConvertToCollisionChannel(ObjectType);
 		if (CollisionChannel != ECC_MAX)
@@ -53,6 +53,8 @@ void UHitSensor::Debug(UWorld* w, const FVector& start, const FVector& end,  flo
 	if (ObjectHit)
 	{
 		DrawDebugSphere(w, Hit.ImpactPoint, traceShapeRadius, DebugSphereSegments, TraceHitColor, false, DebugDrawTime);
+		const FVector start = Hit.ImpactNormal;
+		DrawDebugDirectionalArrow(w, start, start + ImpactNormalArrowLength * start, ImpactNormalArrowSize, FColor::Blue, false, DebugDrawTime);
 	}
 	DrawDebugSphere(w, start, traceShapeRadius, DebugSphereSegments, TraceColorStart, false, DebugDrawTime);
 	DrawDebugSphere(w, end, traceShapeRadius, DebugSphereSegments, TraceColorEnd, false, DebugDrawTime);

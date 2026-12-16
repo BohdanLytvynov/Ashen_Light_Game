@@ -64,30 +64,54 @@ enum class EItemInteractiveState : uint8
 UENUM(BlueprintType, meta = (ToolTip = "Item Capabilities"))
 enum class EItemCapabilities : uint8
 {
-    EIC_None = 0,
-    EIC_Hover = 1 << 0,
-    EIC_Pull = 1 << 1,
-    EIC_Grab = 1 << 2, 
-    EIC_Equip = 1 << 3,
-    EIC_Climb = 1 << 4
+    EIC_None = 0 UMETA(DisplayName = "No Capabilities"),
+    EIC_Hover = 1 << 0 UMETA(DisplayName = "Hover"),
+    EIC_Pull = 1 << 1 UMETA(DisplayName = "Pull"),
+    EIC_Grab = 1 << 2 UMETA(DisplayName = "Grab"),
+    EIC_Equip = 1 << 3 UMETA(DisplayName = "Equip"),
+    EIC_Climb = 1 << 4 UMETA(DisplayName = "Climb")
+};
+
+UENUM(BlueprintType, meta = (ToolTip="Item Grip Type"))
+enum class EItemGripType : uint8
+{
+    EIGT_SocketAttach UMETA(DisplayName = "Socket Attach Mode", ToolTip = "Use for simple Static Objects"),
+    EIGT_PhysicalConstraint UMETA(DisplayName = "Socket Physical Constraint", ToolTip = "Use for complex Physics Objects"),
+    EIGT_SymmetricConstraint UMETA(DisplayName = "Symmetric Constraint", ToolTip = "Use for objects that is not dependent on socket")
 };
 
 UENUM(BlueprintType)
 enum class EVRControllerHand : uint8
 {
-    None,
-    Left,
-    Right
+    None UMETA(DisplayName = "VR Controller None"),
+    Left UMETA(DisplayName = "VR Controller Left"),
+    Right UMETA(DisplayName = "VR Controller Right")
 };
 
 UENUM(BlueprintType)
 enum class EVRButtonType : uint8
 {
-    Trigger,
-    Grip,
-    Primary,   // X Left / A Right
-    Secondary, // Y Left / B Right
-    MenuOrSystem,
-    ThumbstickClick,
-    ThumbstickAxis
+    None UMETA(DisplayName = "Trigger None"),
+    Trigger UMETA(DisplayName = "Trigger Controller"),
+    Grip UMETA(DisplayName = "Grip Controller"),
+    Primary UMETA(DisplayName = "Primary (X - L, A - R)"),   // X Left / A Right
+    Secondary UMETA(DisplayName = "Secondary (Y - L, B - R)"), // Y Left / B Right
+    MenuOrSystem UMETA(DisplayName = "Menu - L, System - R"),
+    ThumbstickClick UMETA(DisplayName = "Thumbstic Controller"),
+    ThumbstickAxis UMETA(DisplayName = "Thumbstick Axis")
+};
+
+UENUM(BlueprintType)
+enum class EVRHandleType : uint8
+{
+    EVRHT_None UMETA(DisplayName = "None Grip"),
+    EVRHT_OneHanded UMETA(DisplayName = "One Handed Grip"),
+    EVRHT_TwoHanded UMETA(DisplayName = "Two Handed Grip")
+};
+
+UENUM(BlueprintType)
+enum class EItemSocketMappingMode : uint8
+{
+    EISM_AxisSymmetrical UMETA(DisplayName = "Axis Symmetrical (Any Hand)", ToolTip = "Use when grips aligned along the object"),
+    EISM_HandSpecific UMETA(DisplayName = "Hand Specific (Right/Left)", ToolTip = "Use when we need to attach primary socket to the right hand and secondary socket to the left hand.")
 };

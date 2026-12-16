@@ -12,4 +12,14 @@ namespace Constants
 	{
 		constexpr static wchar_t* PendingJumping = TEXT("PendingJumping");
 	}
+	namespace LocomotionState
+	{
+		constexpr static wchar_t* MeshSync = TEXT("MeshSync");
+		constexpr static wchar_t* EnableMoveTrigger = TEXT("EnableMoveTrigger");
+		constexpr static wchar_t* MoveTriggerHand = TEXT("MoveTriggerHand");
+		constexpr static wchar_t* MoveTriggerButton = TEXT("MoveTriggerButton");
+		constexpr static wchar_t* MaxStepHeight = TEXT("MaxStepHeight");
+		constexpr static wchar_t* InMesh = TEXT("InMesh");
+		constexpr static wchar_t* StopMovementAngleThreshold = TEXT("StopMovementAngleThreshold");
+	}
 }

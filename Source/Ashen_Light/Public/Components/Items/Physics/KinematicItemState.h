@@ -3,14 +3,14 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "Components/Items/Base/InteractableItemStateBase.h"
+#include "Components/Items/Physics/PhysicsInteractableItemStateBase.h"
 #include "KinematicItemState.generated.h"
 
 /**
  * 
  */
 UCLASS()
-class ASHEN_LIGHT_API UKinematicItemState : public UInteractableItemStateBase
+class ASHEN_LIGHT_API UKinematicItemState : public UPhysicsInteractableItemStateBase
 {
 	GENERATED_BODY()
 public:

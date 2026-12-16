@@ -19,8 +19,14 @@ public:
 	void OnStateEnter() override;
 protected:
 	UPROPERTY(EditAnywhere, Category = "Pulling State")
+	float HandIkDisableThreshold = 30.f;
+
+	UPROPERTY(EditAnywhere, Category = "Pulling State")
+	float OpacityInterpConstantExit = 1.f;
+
+	UPROPERTY(EditAnywhere, Category = "Pulling State")
 	float GrabThresholdDistance = 2.f;
 
 	UPROPERTY(EditAnywhere, Category = "Pulling State")
-	float PullingSpeed = 2.f;
+	float PullingSpeed = 200.f;
 };
